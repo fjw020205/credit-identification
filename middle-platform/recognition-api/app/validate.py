@@ -292,16 +292,12 @@ def validate_fields(
             )
 
     guarantee_count = fields["guarantee_count"]["value"]
-    if guarantee_count is not None and isinstance(details, list):
-        guarantee_details = sum(
-            1
-            for item in details
-            if isinstance(item, dict) and "担保" in str(item.get("business_type", ""))
-        )
-        if guarantee_count != guarantee_details:
+    guarantee_records = report.get("guarantee_records") or []
+    if guarantee_count is not None and isinstance(guarantee_records, list):
+        if guarantee_count != len(guarantee_records):
             fields["guarantee_count"]["status"] = "uncertain"
             warnings.append(
-                f"担保笔数 {guarantee_count} 与担保明细条数 {guarantee_details} 不一致"
+                f"担保笔数 {guarantee_count} 与担保明细条数 {len(guarantee_records)} 不一致"
             )
 
     return fields, warnings

@@ -58,3 +58,7 @@ def setup_logging(level: int = logging.INFO) -> None:
         logger = logging.getLogger(name)
         if _FILTER not in logger.filters:
             logger.addFilter(_FILTER)
+
+    # httpx 在 INFO 级别会打印完整 URL，第三方接口的 access_token 会因此落盘
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)

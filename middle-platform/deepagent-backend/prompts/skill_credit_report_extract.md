@@ -39,15 +39,18 @@
 | `query_record_count` | int | ≥0 | 与查询记录条数勾稽 |
 | `guarantee_count` | int | ≥0 | 与担保明细条数勾稽 |
 
-### 3.2 扩展字段（Schema 2.0）
+### 3.2 扩展字段（Schema 2.2）
 
 - `report_meta`：`report_id`、`query_time`、`subject_name`、`id_type`、`id_number`、`query_org`、`query_reason`、`schema_version`、`overall_confidence`。
 - `personal_info`：姓名、证件号、性别、出生日期、婚姻状况、学历、住址、手机号、`confidence`。
 - `credit_summary`：贷款账户数、贷记卡账户数、逾期账户数、逾期金额、`confidence`。
-- `credit_details[]`：机构名称、业务类型、授信额度、账户余额、账户状态、逾期期数、`page`。
+- `credit_details[]`（贷款/贷记卡/准贷记卡，逐账户）：`organization`、`business_type`、`account_id`、`currency`、`credit_limit`、`shared_credit_limit`、`balance`、`monthly_payment`、`account_status`、`open_date`、`end_date`、`repayment_method`、`guarantee_type`、`five_level_classification`、`overdue_periods`、`overdue_amount`、`special_transactions[]`、`repayment_status_raw`（原文还款状态照录，含 `N/1-7/C/G/#/*` 及多段，不截断、不改写）、`page`。原文没有的字段给 `null`，不要猜。
+- `recovery_records[]`：被追偿信息（资产处置、代偿债务）的机构、业务类型、债权接收日期、原债权人、债权金额、还款状态、余额、`page`。
+- `guarantee_records[]`：有相关还款责任的企业借款/担保责任的账户、管理机构、业务种类、责任人类型、还款责任金额、余额、五级分类、逾期月数、`page`。
 - `public_records[]`：类型、内容、发生日期、机构、`page`。
-- `query_records[]`：查询日期、查询机构、查询原因、`page`。
+- `query_records[]`：`date`、`institution`、`reason`、`type`（机构查询/本人查询）、`page`。
 - `declarations[]`：类型（异议/声明）、内容、`page`。
+- `glossary[]`：报告末尾的名词解释/还款状态说明，`term`、`definition`（原文照录）、`page`；有多少条输出多少条。
 
 ### 3.3 取值规范
 
@@ -72,7 +75,7 @@
 
 纠错只做“可验证的还原”；无把握时保留原文，不编造。
 
-## 5. 输出 Schema（v2.0）
+## 5. 输出 Schema（v2.2）
 
 ```json
 {
@@ -84,26 +87,31 @@
     "id_number": "string|null",
     "query_org": "string|null",
     "query_reason": "string|null",
-    "schema_version": "2.0",
+    "schema_version": "2.2",
     "overall_confidence": 0.0
   },
   "personal_info": {"name": "string|null", "id_number": "string|null", "gender": "string|null", "birth_date": "YYYY-MM-DD|null", "marital_status": "string|null", "education": "string|null", "address": "string|null", "phone": "string|null", "confidence": 0.0},
   "credit_summary": {"loan_count": 0, "credit_card_count": 0, "overdue_count": 0, "total_debt_amount": 0.0, "confidence": 0.0},
   "credit_details": [],
+  "recovery_records": [],
+  "guarantee_records": [],
   "public_records": [],
   "query_records": [],
-  "declarations": []
+  "declarations": [],
+  "glossary": []
 }
 ```
 
 - 顶层只允许以上键；字段缺失一律 `null`，不得省略键。
+- 明细完整性优先于简洁：`credit_details`、`recovery_records`、`guarantee_records`、`public_records`、`query_records`、`declarations`、`glossary` 逐条输出全部记录，不得按条数截断或合并；汇总字段与明细条数必须对得上。
+- 分类不混：被追偿信息只进 `recovery_records`，担保责任只进 `guarantee_records`，不要塞进 `credit_details`。
 - 必须能被 `json.loads` 直接解析；不输出解释文字、Markdown 围栏之外的任何内容。
 - 非征信报告输入返回 `{"error": "invalid_input", "message": "无法识别为二代征信报告"}`。
 
 ## 6. 校验与勾稽
 
 1. 身份证：18 位，校验位按 GB 11643。
-2. 汇总与明细：`credit_account_count` = `credit_details` 条数；`query_record_count` = `query_records` 条数；`guarantee_count` = 担保类明细条数。
+2. 汇总与明细：`credit_account_count` = `credit_details` 条数；`query_record_count` = `query_records` 条数；`guarantee_count` = `guarantee_records` 条数。
 3. 逾期：`overdue_account_count` ≤ 账户总数；`overdue_amount` 与逾期账户明细合计一致。
 4. 交叉：`personal_info.id_number` = `report_meta.id_number`；出生日期与证件号前 14 位一致。
 5. 冲突处理：同一字段多处取值不一致 → `value_status=uncertain`，列出全部冲突值，不自动择一。

@@ -10,6 +10,12 @@ def replace_chunks(
     conn: sqlite3.Connection, job_id: str, blocks: list[SectionBlock]
 ) -> list[tuple[int, SectionBlock]]:
     conn.execute("DELETE FROM chunks WHERE job_id = ?", (job_id,))
+    return insert_chunks(conn, job_id, blocks)
+
+
+def insert_chunks(
+    conn: sqlite3.Connection, job_id: str, blocks: list[SectionBlock]
+) -> list[tuple[int, SectionBlock]]:
     ts = now_iso()
     pairs: list[tuple[int, SectionBlock]] = []
     for block in blocks:

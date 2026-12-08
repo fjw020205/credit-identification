@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.db import connect
-from app.jobs import insert_job, new_job_id, transition
+from app.db import connect, init_db
+from app.jobs import insert_job, new_job_id, set_progress, transition
 from app.main import create_app
 
 USER_A = {"X-User-Id": "user-a"}
@@ -77,6 +77,23 @@ def test_upload_returns_202_and_queued(tmp_path):
         assert d["progress"] == 100
         assert d["page_count"] == 1
         assert d["error_code"] is None
+
+
+def test_set_progress_only_for_processing(tmp_path):
+    init_db(tmp_path / "recognition.db")
+    job_id = seed_active_job(tmp_path, status="processing")
+    conn = connect(tmp_path / "recognition.db")
+    try:
+        set_progress(conn, job_id, 60)
+        conn.commit()
+        assert conn.execute("SELECT progress FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] == 60
+        # 已完成任务不再接受进度写入
+        transition(conn, job_id, "succeeded", progress=100)
+        set_progress(conn, job_id, 30)
+        conn.commit()
+        assert conn.execute("SELECT progress FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] == 100
+    finally:
+        conn.close()
 
 
 def test_same_file_returns_same_job(tmp_path):

@@ -81,6 +81,32 @@ def get_report_fields(job_id: str) -> str:
 
 
 @tool
+def get_report_details(job_id: str) -> str:
+    """获取完整结构化明细：账户、被追偿、担保、公共信息、查询、声明与术语。"""
+    data = _request("GET", f"/v1/reports/{job_id}")
+    if "error" in data:
+        return _dump(data)
+    report = data.get("report") or {}
+    return _dump(
+        {
+            "job_id": job_id,
+            "schema_version": data.get("schema_version"),
+            "report_meta": report.get("report_meta") or {},
+            "personal_info": report.get("personal_info") or {},
+            "credit_summary": report.get("credit_summary") or {},
+            "credit_details": report.get("credit_details") or [],
+            "recovery_records": report.get("recovery_records") or [],
+            "guarantee_records": report.get("guarantee_records") or [],
+            "public_records": report.get("public_records") or [],
+            "query_records": report.get("query_records") or [],
+            "declarations": report.get("declarations") or [],
+            "glossary": report.get("glossary") or [],
+            "warnings": data.get("warnings", []),
+        }
+    )
+
+
+@tool
 def list_uncertain_fields(job_id: str) -> str:
     """列出状态不是 ok 的字段（uncertain / missing）及冲突值，供人工复核。"""
     data = _request("GET", f"/v1/reports/{job_id}")
@@ -103,7 +129,12 @@ def list_uncertain_fields(job_id: str) -> str:
 
 @tool
 def search_report(job_id: str, query: str, top_k: int = 5) -> str:
-    """在当前报告内做关键词/语义检索，返回文本块、页码与分数。"""
+    """在当前报告内做关键词/语义检索，返回命中的子块、所在整页 parent_text、页码与分数。
+
+    top_k 只接受 1–20，超出会被夹到边界；query 为空时用“报告摘要”。
+    """
+    query = (query or "").strip()[:200] or "报告摘要"
+    top_k = max(1, min(int(top_k), 20))
     return _dump(
         _request(
             "POST",
@@ -115,7 +146,12 @@ def search_report(job_id: str, query: str, top_k: int = 5) -> str:
 
 @tool
 def search_validated_samples(query: str, top_k: int = 3) -> str:
-    """检索已脱敏、校验通过的历史样本，只作参考，不得覆盖当前报告结果。"""
+    """检索已脱敏、校验通过的历史样本，只作参考，不得覆盖当前报告结果。
+
+    top_k 只接受 1–10，超出会被夹到边界。
+    """
+    query = (query or "").strip()[:200] or "报告摘要"
+    top_k = max(1, min(int(top_k), 10))
     return _dump(
         _request(
             "POST",
@@ -130,6 +166,10 @@ TOOL_GUIDANCE = """
 - 用户给出任务 ID（j_ 开头）后，先查任务状态；未成功时不要编造结果。
 - 抽取结果必须带页码；值不确定时列出 `alternatives`，并明确“需人工复核”。
 - 样本检索结果只作参考，禁止覆盖当前报告字段。
+- search_report 的 text 是命中子块，parent_text 是同一页全文；需要上下文时读 parent_text。
+- 用户要“完整明细 / 全部账户 / 所有查询”时用 get_report_details；用 Markdown 表格展示，所有行都要列出，不得省略或用“等”代替。
+- 表格列多时按业务分组：核心字段 → 信贷账户 → 查询记录 → 担保/被追偿 → 公共信息 → 术语；金额保留千分位，`null` 显示为“—”。
+- 条数以工具返回为准，不要自己数或改写；回答前核对各数组长度。
 - 回答简洁，先给结论，再列页码或不确定项。
 """
 
@@ -156,6 +196,7 @@ agent = create_deep_agent(
     tools=[
         get_job_status,
         get_report_fields,
+        get_report_details,
         list_uncertain_fields,
         search_report,
         search_validated_samples,

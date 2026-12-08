@@ -52,6 +52,33 @@ npm run dev
 - 模型：`deepseek-flash`（该 Key 还开放 `deepseek-v4-pro`，按约定禁用）
 - Key：只放 `middle-platform/deepagent-backend/.env`，该文件已 gitignore
 
+## 识别服务（recognition-api，8021）
+
+```powershell
+cd middle-platform\recognition-api
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json
+```
+
+- 接口：`/health`、`/v1/jobs`、`/v1/reports/{job_id}`、`/v1/search`、`/v1/search/samples`。
+- 检索：页内约 300 字子块入 FAISS/BGE 向量库，命中后同时返回整页 `parent_text`；向量不可用自动降级 BM25。
+- 向量模型必须预先下载到本地目录（当前 `middle-platform/data/models/bge-small-zh-v1.5`），路径写进 `.env` 的 `EMBEDDING_MODEL`；**请求期不联网下载**，模型没落盘就只用 BM25。
+- 密钥（DeepSeek、百度 OCR）只放 `recognition-api/.env`，不写进文档、不进日志。
+
+## 征信识别 H5（第 3 轮）
+
+```powershell
+# 建表（幂等，首次或换库后执行）
+tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php
+```
+
+- 配置：`crmeb-v8/backend/.env` 的 `[RECOGNITION]`（`BASE_URL` 默认 `http://127.0.0.1:8021`、`API_KEY` 可空、`USER_PREFIX`）。
+- 页面：`http://127.0.0.1:8080/pages-modules/credit_recognition/index`（需登录；H5 是 history 路由，不带 `#`）。
+- 接口：`/api/v2/credit/upload|job/{id}|report/{id}|quota`，壳只通过 HTTP 调中台，核心目录零改动。
+- 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣。
+- 验收：`验证记录.md` S68–S77。
+
 ## 怎么测
 
 1. 打开 `http://127.0.0.1:8011/`、`http://127.0.0.1:1619/admin/`、`http://127.0.0.1:8080/`，均应返回 200。
@@ -74,6 +101,7 @@ npm run dev
 5. 端口 8011 / 1619 / 8080 / 3000 / 2024 被占用 → 启动失败；5173–5175 在本机会报 `EACCES`，直接用 8080。
 6. 中台 UI 用 `127.0.0.1` 访问可能触发 Next dev 跨域拦截；优先用 `http://localhost:3000`。
 7. 中台后端 2024 未启动或模型 ID 写错 → UI 能打开，但发消息报错；先用 `curl http://127.0.0.1:2024/ok` 确认。
+8. 向量模型没下载到 `EMBEDDING_MODEL` 指向的本机目录 → 检索静默降级 BM25（`/v1/search` 的 `vector_used=false`）；首次检索要加载模型，约 5 秒。
 
 ## 文档
 

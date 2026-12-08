@@ -17,9 +17,11 @@ from .llm import DeepSeekClient, LLMClient
 from .ocr import OCRProvider, get_provider
 from .pages import StoredPage, replace_pages
 from .pdf import extract_pages, needs_ocr
-from .reports import save_usage
+from .reports import save_report, save_usage
 from .retention import cleanup_expired
 from .samples import maybe_save_sample
+from .rag_extract import extract_from_vector
+from .units import index_report_units
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,8 @@ def process_job(
         try:
             pages = extract_pages(Path(job["stored_path"] or ""))
             low_pages = [p.page for p in pages if needs_ocr(p, cfg.ocr_min_chars)]
+            jobs.set_progress(conn, job_id, 30)
+            conn.commit()
             # 有扫描页按扫描件 SLA，否则按电子件；每段外部调用后都检查一次
             sla_seconds = (
                 cfg.sla_seconds_scanned if low_pages else cfg.sla_seconds_electronic
@@ -52,6 +56,8 @@ def process_job(
                 ocr = provider or get_provider(cfg)
                 ocr_texts = ocr.ocr_pages(Path(job["stored_path"] or ""), low_pages)
                 _ensure_within_deadline(started, sla_seconds)
+                jobs.set_progress(conn, job_id, 50)
+                conn.commit()
 
             stored = [
                 StoredPage(
@@ -63,11 +69,14 @@ def process_job(
                 for p in pages
             ]
             replace_pages(conn, job_id, stored)
+            jobs.set_progress(conn, job_id, 60)
             # 先提交再调模型：否则长耗时调用期间一直持有写锁，状态查询会 database is locked
             conn.commit()
 
             embedder = embedder or get_embedder(cfg)
-            index_job(conn, job_id, stored, cfg, embedder)
+            indexed = index_job(conn, job_id, stored, cfg, embedder)
+            jobs.set_progress(conn, job_id, 70)
+            conn.commit()
             _ensure_within_deadline(started, sla_seconds)
 
             client = llm_client
@@ -79,10 +88,37 @@ def process_job(
                 )
             if client is not None:
                 try:
-                    _report, fields, warnings = extract_and_store(
-                        conn, job_id, stored, client, cfg.llm_token_budget
-                    )
+                    report = None
+                    if cfg.retrieval_extract and indexed:
+                        try:
+                            report, fields, warnings = extract_from_vector(
+                                conn, job_id, len(stored), cfg, embedder, client
+                            )
+                            save_report(
+                                conn,
+                                job_id,
+                                schema_version=str(
+                                    report["report_meta"].get("schema_version") or "2.0"
+                                ),
+                                report=report,
+                                sections=[],
+                                fields=fields,
+                                warnings=warnings,
+                                mode="rag",
+                            )
+                        except ApiError as exc:
+                            logger.warning(
+                                "任务 %s 向量库抽取失败，回退全文：%s", job_id, exc
+                            )
+                    if report is None:
+                        report, fields, warnings = extract_and_store(
+                            conn, job_id, stored, client, cfg.llm_token_budget
+                        )
                     _ensure_within_deadline(started, sla_seconds)
+                    try:
+                        index_report_units(conn, job_id, report, cfg, embedder)
+                    except Exception:
+                        logger.exception("结构化单元入库失败 job=%s", job_id)
                     try:
                         maybe_save_sample(
                             conn, job_id, stored, fields, warnings, cfg, embedder
@@ -94,6 +130,7 @@ def process_job(
             else:
                 logger.info("任务 %s 未配置模型密钥，只做解析，不做字段抽取", job_id)
 
+            jobs.set_progress(conn, job_id, 90)
             jobs.transition(conn, job_id, "succeeded", progress=100)
             conn.commit()
             logger.info(

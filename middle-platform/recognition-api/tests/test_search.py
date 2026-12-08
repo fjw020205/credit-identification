@@ -13,7 +13,9 @@ from fastapi.testclient import TestClient
 from app.bm25 import tokenize
 from app.config import Settings
 from app.main import create_app
+from app.pages import StoredPage
 from app.samples import search_samples
+from app.sections import split_chunks
 
 USER = {"X-User-Id": "user-search"}
 VALID_ID = "11010519491231002X"
@@ -72,8 +74,10 @@ def valid_response() -> dict:
         },
         "credit_details": [
             {"business_type": "贷款", "page": 2},
-            {"business_type": "担保", "page": 2},
+            {"business_type": "贷记卡", "page": 2},
         ],
+        "recovery_records": [],
+        "guarantee_records": [{"page": 2}],
         "public_records": [],
         "query_records": [{"date": "2025-01-01", "page": 3}, {"date": "2025-01-02", "page": 3}],
         "declarations": [],
@@ -181,6 +185,48 @@ def test_search_returns_chunks_with_pages(tmp_path):
     assert body["vector_used"] is FAISS_AVAILABLE
 
 
+def test_search_returns_parent_page_text(tmp_path):
+    with build_client(tmp_path, FakeLLM(valid_response()), FakeEmbedder()) as client:
+        job_id = run_job(client, sample_pdf())
+        resp = search(client, job_id, "逾期")
+
+    assert resp.status_code == 200
+    results = resp.json()["results"]
+    assert results
+    for item in results:
+        assert isinstance(item["parent_text"], str)
+        assert item["parent_text"]
+        assert item["text"] in item["parent_text"]
+
+
+def test_split_chunks_splits_long_page_with_overlap():
+    lines = ["信贷交易信息明细"] + [
+        f"某银行 贷款 账户{i:03d} 余额 1000.00" for i in range(120)
+    ]
+    blocks = split_chunks(
+        [StoredPage(page=2, text="\n".join(lines), source="text", bbox=None)]
+    )
+
+    assert len(blocks) > 1
+    assert all(block.page == 2 for block in blocks)
+    assert all(block.section == "信贷交易信息明细" for block in blocks)
+    assert all(block.text.strip() for block in blocks)
+    assert all(len(block.text) <= 400 for block in blocks)
+
+
+def test_remote_model_id_is_not_downloaded_at_request_time():
+    # 报告数据不出网：模型没预先落盘时直接降级，不在请求里联网下载
+    from app.embeddings import BGEM3Embedder, EmbeddingUnavailable
+
+    embedder = BGEM3Embedder("BAAI/bge-m3")
+    try:
+        embedder.embed(["逾期"])
+    except EmbeddingUnavailable as exc:
+        assert "未下载到本地" in str(exc)
+    else:
+        raise AssertionError("远程模型 ID 不应在请求期加载")
+
+
 def test_search_without_chunks_returns_not_found(tmp_path):
     # 空白扫描页无 OCR 密钥，任务失败且没有 chunks
     with build_client(tmp_path, FakeLLM(valid_response()), FakeEmbedder()) as client:
@@ -283,3 +329,35 @@ def test_uncertain_sample_not_saved(tmp_path):
     finally:
         conn.close()
     assert count == 0
+
+
+def test_structured_units_are_indexed_and_searchable(tmp_path):
+    with build_client(tmp_path, FakeLLM(valid_response()), FakeEmbedder()) as client:
+        job_id = run_job(client, sample_pdf())
+
+    conn = sqlite3.connect(tmp_path / "recognition.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        units = conn.execute(
+            "SELECT section, text FROM chunks WHERE job_id = ? AND section LIKE '结构化:%'",
+            (job_id,),
+        ).fetchall()
+        missing = conn.execute(
+            "SELECT COUNT(*) FROM chunks WHERE job_id = ? AND embedding_id IS NULL",
+            (job_id,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+    sections = {row["section"] for row in units}
+    assert "结构化:信贷账户" in sections
+    assert "结构化:概要" in sections
+    assert any("余额" in row["text"] for row in units)
+    if FAISS_AVAILABLE:
+        assert missing == 0
+
+    with build_client(tmp_path, FakeLLM(valid_response()), FakeEmbedder()) as client:
+        resp = search(client, job_id, "授信额度 余额")
+    body = resp.json()
+    assert body["results"]
+    assert any(item["section"].startswith("结构化:") for item in body["results"])

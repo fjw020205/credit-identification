@@ -104,7 +104,7 @@
     "id_number": "110101199001011234",
     "query_org": "XX银行",
     "query_reason": "贷款审批",
-    "schema_version": "2.0",
+    "schema_version": "2.2",
     "overall_confidence": 0.96
   },
   "personal_info": {
@@ -126,9 +126,12 @@
     "confidence": 0.95
   },
   "credit_details": [],
+  "recovery_records": [],
+  "guarantee_records": [],
   "public_records": [],
   "query_records": [],
-  "declarations": []
+  "declarations": [],
+  "glossary": []
 }
 ```
 

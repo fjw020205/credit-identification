@@ -6,3 +6,5 @@ pymupdf>=1.24,<2.0
 httpx>=0.27,<1.0
 faiss-cpu>=1.8
 numpy>=1.26
+# 向量检索：本地加载 BGE 类中文嵌入模型；未安装时自动降级 BM25
+sentence-transformers>=3.0

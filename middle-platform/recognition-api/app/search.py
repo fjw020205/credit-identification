@@ -7,6 +7,7 @@ from .chunks import list_chunks
 from .config import Settings
 from .embeddings import Embedder, EmbeddingUnavailable
 from .logging_setup import mask_text
+from .pages import list_pages
 from .vector_store import FaissIndex
 
 logger = logging.getLogger(__name__)
@@ -19,12 +20,14 @@ def search_job(
     top_k: int,
     cfg: Settings,
     embedder: Embedder | None,
+    mask: bool = True,
 ) -> tuple[list[dict], bool]:
     rows = list_chunks(conn, job_id)
     if not rows:
         return [], False
 
     texts = [row["text"] for row in rows]
+    page_texts = {row["page"]: row["text"] for row in list_pages(conn, job_id)}
     bm25_scores = score_texts(query, texts)
     max_bm25 = max(bm25_scores) if bm25_scores else 0.0
     combined = {
@@ -60,7 +63,21 @@ def search_job(
         {
             "page": rows[index]["page"],
             "section": rows[index]["section"],
-            "text": mask_text(rows[index]["text"]),
+            "text": mask_text(rows[index]["text"]) if mask else rows[index]["text"],
+            # 原文子块：父块是整页文本；结构化单元本身已是完整事实，父块即自身
+            "parent_text": (
+                mask_text(
+                    rows[index]["text"]
+                    if rows[index]["section"].startswith("结构化:")
+                    else page_texts.get(rows[index]["page"], "")
+                )
+                if mask
+                else (
+                    rows[index]["text"]
+                    if rows[index]["section"].startswith("结构化:")
+                    else page_texts.get(rows[index]["page"], "")
+                )
+            ),
             "score": round(combined[index], 4),
             "source": "hybrid" if vector_used else "bm25",
         }

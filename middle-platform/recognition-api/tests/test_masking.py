@@ -3,7 +3,7 @@
 import io
 import logging
 
-from app.logging_setup import SensitiveDataFilter, mask_text
+from app.logging_setup import SensitiveDataFilter, mask_text, setup_logging
 
 
 def test_mask_id_card_keeps_head_and_tail():
@@ -40,3 +40,10 @@ def test_log_filter_rewrites_message():
 
     logger.handlers = []
     logger.filters = []
+
+
+def test_httpx_url_with_access_token_not_logged_at_info():
+    # httpx 的 INFO 日志会带完整 URL，百度的 access_token 就在 URL 里
+    setup_logging()
+    assert logging.getLogger("httpx").level >= logging.WARNING
+    assert logging.getLogger("httpcore").level >= logging.WARNING

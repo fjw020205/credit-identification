@@ -68,6 +68,14 @@ def get_job(conn: sqlite3.Connection, job_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+def set_progress(conn: sqlite3.Connection, job_id: str, progress: int) -> None:
+    """仅推进进度，不改状态；供处理中任务按阶段回报。"""
+    conn.execute(
+        "UPDATE jobs SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'",
+        (progress, now_iso(), job_id),
+    )
+
+
 def transition(
     conn: sqlite3.Connection,
     job_id: str,

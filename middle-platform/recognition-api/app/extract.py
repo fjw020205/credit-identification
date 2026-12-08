@@ -26,15 +26,21 @@ SCHEMA_KEYS = (
     "personal_info",
     "credit_summary",
     "credit_details",
+    "recovery_records",
+    "guarantee_records",
     "public_records",
     "query_records",
     "declarations",
+    "glossary",
 )
 _LIST_KEYS = {
     "credit_details",
+    "recovery_records",
+    "guarantee_records",
     "public_records",
     "query_records",
     "declarations",
+    "glossary",
 }
 _MAX_PROMPT_CHARS = 20000
 
@@ -55,24 +61,51 @@ def _system_prompt() -> str:
     return f"{system_prompt}\n\n---\n\n# 长期记忆与字段标准\n\n{skill}"
 
 
+SCHEMA_RULE = (
+    "严格按 skill 的 Schema 2.2 输出 JSON，顶层键为 "
+    "report_meta、personal_info、credit_summary、credit_details、"
+    "recovery_records、guarantee_records、public_records、"
+    "query_records、declarations、glossary。"
+)
+
+EVIDENCE_RULE = (
+    "额外输出 field_evidence，键必须且只能是这 10 个："
+    + "、".join(CORE_FIELDS)
+    + "。每项格式："
+    '{"value": 规范值, "raw": 原文值, "page": 页码, '
+    '"confidence": 0到1, "alternatives": [冲突值]}。'
+    "10 个键一个都不能省；确实找不到的写 "
+    '{"value": null, "raw": null, "page": null, "confidence": 0}。'
+)
+
+DETAIL_RULE = (
+    "明细必须完整：credit_details、recovery_records、guarantee_records、"
+    "public_records、query_records、declarations、glossary 有多少条就输出多少条，"
+    "不得省略、截断或合并；每条只保留业务字段和 page，不要输出原文长段；"
+    "raw 不超过 50 字。overdue_periods 按 repayment_status_raw 判断："
+    "最近一期为数字 n 记 n，为 N 记 0，为 C/G 记 0，判断不了给 null；"
+    "币种按原文标注（如“人民币元”“美元”），外币额度不做汇率换算，保留原币种金额。"
+)
+
+
 def _user_prompt(blocks: list[SectionBlock], page_count: int) -> str:
     header = (
         "请从下面按板块整理的二代征信报告文本中提取字段。\n"
         "要求：\n"
-        "1. 严格按 skill 的 Schema 2.0 输出 JSON，顶层键为 "
-        "report_meta、personal_info、credit_summary、credit_details、"
-        "public_records、query_records、declarations。\n"
-        "2. 额外输出 field_evidence，键为：" + "、".join(CORE_FIELDS) + "。\n"
-        "3. field_evidence 每项格式："
-        '{"value": 规范值, "raw": 原文值, "page": 页码, '
-        '"confidence": 0到1, "alternatives": [冲突值]}。\n'
-        "4. 页码以每段前的【第 N 页 / 板块】为准；不要编造页码。\n"
-        "5. 缺失字段给 null；无法识别为二代征信报告时只返回 "
+        "1. " + SCHEMA_RULE + "\n"
+        "2. " + EVIDENCE_RULE + "\n"
+        "3. 页码以每段前的【第 N 页 / 板块】为准；不要编造页码。\n"
+        "4. 缺失字段给 null；无法识别为二代征信报告时只返回 "
         '{"error": "invalid_input", "message": "无法识别为二代征信报告"}。\n'
-        f"6. 本报告共 {page_count} 页。\n"
-        "7. 输出必须简洁：raw 不超过 50 字；credit_details、query_records、"
-        "public_records、declarations 各最多 10 条，每条只保留业务字段和 page，"
-        "不要输出原文长段；总输出不超过 3000 字，不要重复内容。\n\n"
+        f"5. 本报告共 {page_count} 页。\n"
+        "6. " + DETAIL_RULE + "\n"
+        "7. 分类不要混：贷款/贷记卡/准贷记卡账户放 credit_details；"
+        "“（一）被追偿信息”（资产处置、代偿债务）放 recovery_records；"
+        "“有相关还款责任的企业借款/担保责任”放 guarantee_records。\n"
+        "8. credit_details 每个账户按 skill 字段词典补齐：账户标识、币种、授信额度、"
+        "共享授信额度、余额、本月应还、账户状态、开户/到期日期、还款方式、担保方式、"
+        "五级分类、逾期期数、逾期金额、特殊交易；`repayment_status_raw` 按原文从左到右"
+        "照录还款状态（含 `N/1-7/C/G/#/*` 及多段，不得截断、改写），原文没有的字段给 null。\n\n"
         "文本：\n"
     )
     parts = [header]
@@ -97,7 +130,7 @@ def _normalize_report(data: dict) -> dict:
             report[key] = value if isinstance(value, list) else []
         else:
             report[key] = value if isinstance(value, dict) else {}
-    report["report_meta"].setdefault("schema_version", "2.0")
+    report["report_meta"].setdefault("schema_version", "2.2")
     return report
 
 
@@ -108,16 +141,9 @@ def _section_summary(blocks: list[SectionBlock]) -> list[dict]:
     return [{"name": name, "page": page} for name, page in seen.items()]
 
 
-def extract_report(
-    client: LLMClient, pages: list[StoredPage]
-) -> tuple[dict, dict[str, dict], list[str], list[SectionBlock]]:
-    if not looks_like_credit_report(pages):
-        raise ApiError("INVALID_INPUT", "无法识别为二代征信报告")
-
-    blocks = split_sections(pages)
-    system_prompt = _system_prompt()
-    user_prompt = _user_prompt(blocks, len(pages))
-
+def _finalize(
+    client: LLMClient, system_prompt: str, user_prompt: str, page_count: int
+) -> tuple[dict, dict[str, dict], list[str]]:
     data: dict | None = None
     for attempt in range(2):
         try:
@@ -136,8 +162,42 @@ def extract_report(
     if not isinstance(evidence, dict):
         evidence = {}
     report = _normalize_report(data)
-    fields, warnings = validate_fields(evidence, len(pages), report)
+    fields, warnings = validate_fields(evidence, page_count, report)
+    return report, fields, warnings
+
+
+def extract_report(
+    client: LLMClient, pages: list[StoredPage]
+) -> tuple[dict, dict[str, dict], list[str], list[SectionBlock]]:
+    if not looks_like_credit_report(pages):
+        raise ApiError("INVALID_INPUT", "无法识别为二代征信报告")
+
+    blocks = split_sections(pages)
+    report, fields, warnings = _finalize(
+        client, _system_prompt(), _user_prompt(blocks, len(pages)), len(pages)
+    )
     return report, fields, warnings, blocks
+
+
+def extract_report_from_context(
+    client: LLMClient, context: str, page_count: int
+) -> tuple[dict, dict[str, dict], list[str]]:
+    """从向量库检索出的片段抽取；片段未覆盖的字段必须为 null，不得猜测。"""
+    if len(context.strip()) < 500:
+        raise ApiError("NO_CONTENT", "向量库检索结果为空，无法抽取")
+    user_prompt = (
+        "以下是从本项目向量库检索出的报告片段（标注了页码）。\n"
+        "要求：\n"
+        "1. " + SCHEMA_RULE + "\n"
+        "2. " + EVIDENCE_RULE + "\n"
+        "3. 只依据这些片段抽取；片段没有覆盖的字段给 null，不要用常识或猜测补齐。\n"
+        f"4. 本报告共 {page_count} 页；页码以片段标注的【第 N 页】为准，不要编造页码。\n"
+        "5. " + DETAIL_RULE + "\n"
+        "6. 术语/还款状态说明按“符号 + 释义”成对输出，definition 不超过 60 字，"
+        "不要把单个符号拆成多条；同一符号只出现一次，不得出现重复键。\n\n"
+        + context
+    )
+    return _finalize(client, _system_prompt(), user_prompt, page_count)
 
 
 def extract_and_store(

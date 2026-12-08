@@ -105,3 +105,76 @@ def looks_like_credit_report(pages: list[StoredPage]) -> bool:
     )
     text = "\n".join(page.text for page in pages)
     return any(keyword in text for keyword in keywords)
+
+
+# 子块粒度：约 300 字一块，块间保留 50 字重叠，父块仍是整页文本
+CHUNK_MAX_CHARS = 300
+CHUNK_OVERLAP_CHARS = 50
+
+
+def _iter_pieces(line: str):
+    """把超长行硬切成不超过 CHUNK_MAX_CHARS 的片段，避免单块过大。"""
+    for start in range(0, len(line), CHUNK_MAX_CHARS):
+        yield line[start : start + CHUNK_MAX_CHARS]
+
+
+def split_chunks(pages: list[StoredPage]) -> list[SectionBlock]:
+    """生成检索用的子块：页码落在子块所在页，板块带页内最近标题。
+
+    父块不落库——检索命中子块后直接取 pages.text 整页返回。
+    """
+    blocks: list[SectionBlock] = []
+    current_name = "报告头"
+    buffer: list[str] = []
+    buffer_page = pages[0].page if pages else 1
+    matched_any = False
+
+    def buffer_len() -> int:
+        return sum(len(item) for item in buffer) + max(0, len(buffer) - 1)
+
+    def flush(carry_overlap: bool) -> None:
+        nonlocal buffer
+        text = "\n".join(buffer).strip()
+        if text:
+            blocks.append(
+                SectionBlock(section=current_name, page=buffer_page, text=text)
+            )
+        buffer = []
+        if not carry_overlap or not text:
+            return
+        tail: list[str] = []
+        size = 0
+        for item in reversed(text.splitlines()):
+            if size + len(item) > CHUNK_OVERLAP_CHARS:
+                break
+            tail.insert(0, item)
+            size += len(item) + 1
+        buffer = tail
+
+    for page in pages:
+        for raw_line in page.text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            heading = _match_heading(line)
+            if heading is not None and heading != current_name:
+                flush(False)
+                current_name = heading
+                matched_any = True
+            for piece in _iter_pieces(line):
+                if buffer and buffer_len() + 1 + len(piece) > CHUNK_MAX_CHARS:
+                    flush(True)
+                if not buffer:
+                    buffer_page = page.page
+                buffer.append(piece)
+        # 子块不跨页：父块就是整页文本
+        flush(False)
+
+    if not blocks:
+        return [SectionBlock(section="全文", page=1, text="")]
+    if not matched_any:
+        return [
+            SectionBlock(section="全文", page=block.page, text=block.text)
+            for block in blocks
+        ]
+    return blocks

@@ -28,6 +28,8 @@ _BAIDU_OCR_URL = "https://aip.baidubce.com/rest/2.0/ocr/v1/accurate_basic"
 _RENDER_DPI = 200
 _TIMEOUT_SECONDS = 30.0
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# 百度 OCR 要求 PDF base64 后不超过 10MB
+_MAX_PDF_BASE64_BYTES = 10 * 1024 * 1024
 # 百度 token 失效错误码
 _BAIDU_TOKEN_ERRORS = {"110", "111"}
 
@@ -64,6 +66,69 @@ class BaiduOCRProvider:
                 raise ApiError("OCR_FAILED", f"第 {number} 页 OCR 无结果")
             result[number] = text
         return result
+
+    def ocr_pdf_json(
+        self, pdf_path: Path, page_numbers: list[int]
+    ) -> dict[int, dict]:
+        """按页调用 PDF 识别，返回带 probability / location 的原始 JSON。
+
+        每页单独请求（pdf_file_num），整份 PDF 会重复上传，页数多时耗流量。
+        """
+        if not self._api_key or not self._secret_key:
+            raise ApiError("OCR_FAILED", "未配置百度 OCR 密钥，无法识别扫描页")
+        raw = base64.b64encode(pdf_path.read_bytes()).decode("ascii")
+        if len(raw) > _MAX_PDF_BASE64_BYTES:
+            raise ApiError("OCR_FAILED", "PDF 超过百度 OCR 10MB 限制")
+
+        pages: dict[int, dict] = {}
+        for number in page_numbers:
+            payload = {
+                "pdf_file": raw,
+                "pdf_file_num": str(number),
+                "probability": "true",
+                "detect_direction": "true",
+            }
+            data = None
+            for attempt in range(2):
+                try:
+                    resp = self._post(
+                        _BAIDU_OCR_URL,
+                        params={"access_token": self._access_token()},
+                        data=payload,
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                except ApiError:
+                    raise
+                except Exception as exc:
+                    if attempt == 0:
+                        continue
+                    raise ApiError("OCR_FAILED", "百度 OCR 请求失败或超时") from exc
+
+                error_code = str(data.get("error_code") or "")
+                if error_code:
+                    if error_code in _BAIDU_TOKEN_ERRORS and attempt == 0:
+                        self._token = None
+                        continue
+                    raise ApiError("OCR_FAILED", f"百度 OCR 返回错误 {error_code}")
+                break
+            if data is None:
+                raise ApiError("OCR_FAILED", f"第 {number} 页 OCR 无结果")
+
+            blocks = data.get("words_result") or []
+            pages[number] = {
+                "page": number,
+                "direction": data.get("direction"),
+                "blocks": [
+                    {
+                        "words": item.get("words", ""),
+                        "probability": item.get("probability") or {},
+                        "location": item.get("location") or {},
+                    }
+                    for item in blocks
+                ],
+            }
+        return pages
 
     def _post(self, url: str, **kwargs) -> httpx.Response:
         if self._client is not None:

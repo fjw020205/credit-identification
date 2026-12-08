@@ -2,7 +2,100 @@
 
 按时间倒序，最新的在最上面。每条含日期、现象、原因、处理、预防、版本节点。
 
+## 2026-12-08 壳接中台（第 3 轮）
+
+### P39 新增 H5 分包在运行中的 dev server 不生效
+- 现象：访问新页面时 URL 一闪后回到首页；Vite 日志报 `Failed to resolve import "./pages-modules/credit_recognition/index.vue"`。
+- 原因：dev server 先读到模块 `pages.json` 片段、页面文件当时还没落盘，生成的 `pages-json-js` 缓存了失败导入；运行中的 dev server 也不会重新合并新增分包。
+- 处理：确认 `pages.json` 与页面文件同时存在后重启 H5 dev server；日志出现 `[uni-auto-subpackages] 已注入模块分包：pages-modules/credit_recognition(2页)` 即正常。
+- 预防：新增分包先落页面再写片段，或一次性写完并重启；验收必须同时看 dev server 注入日志与页面 URL。
+- 版本节点：v0.2.4。
+
+### P38 H5 路由是 history 模式，`#` 路径不生效
+- 现象：用 `/#/pages-modules/credit_recognition/index` 打开新页面，URL 一闪后回首页，控制台无报错。
+- 原因：`manifest.json` 的 `h5.router.mode` 为 `history`，哈希路径不被识别。
+- 处理：改为 `/pages-modules/credit_recognition/index` 后正常。
+- 预防：H5 路由验收前先读 `manifest.json` 的 `h5.router.mode`，不要默认 hash。
+- 版本节点：v0.2.4。
+
+### P37 同一失败文件无法重试
+- 现象：失败任务用同一份文件再上传，仍返回原失败任务，页面无法重新识别。
+- 原因：中台按文件哈希幂等（`find_by_hash` 不区分状态），壳侧也复用同一记录；本轮未做删除/重跑接口。
+- 处理：换文件可正常重试；已记入欠债表 #16。
+- 预防：下一轮补 `DELETE /v1/reports/{job_id}` 或任务重跑接口，壳侧失败重试走新任务。
+- 版本节点：v0.2.4。
+
 ## 2026-12-08 中台 recognition-api
+
+### P36 UI 流式输出时整页卡死（Chrome 报“此页面没有响应”）
+- 现象：在 UI 里提问后输入框一直显示 `Running...`，随后 Chrome 弹出“此页面没有响应 / 等待 / 退出页面”，页面主线程被占满；后端日志显示 run 已正常结束。
+- 原因：`useChat` 直接把 `stream.messages` 交给渲染，每来一个 token 就重算整段对话并把正在生成的消息整段 Markdown 重新解析；长回答（实测一条 18,885 字）时代价随长度平方增长，主线程饱和。长会话（23,205 字提问 + 18,885 字回答）叠加后更明显。
+- 处理：`useChat.ts` 对流式消息做节流——流式中每 150ms 采样一次渲染，`isLoading` 结束后立即对齐最终消息；其余逻辑（提交、停止、interrupt）不变。
+- 预防：大文本流式渲染必须节流或分段；验收用例要包含“上万字回答 + 长会话历史”，不能只测两句短问答。
+- 版本节点：未提交（2026-12-08）。
+
+### P35 向量抽取链路不落核心字段、复用索引时会漏抽明细
+- 现象：`mode=rag` 任务的 `summary.report` 数据完整，但 `fields` 表 10 个核心字段全是 `value=NULL / status=missing / confidence=0.0 / page=NULL`；用 `reprocess_job.py` 复用已有任务重跑时，信贷账户从 15 条掉到 9 条，勾稽告警“信贷账户数 15 与明细条数 9 不一致”。
+- 原因：
+  1. `extract_report_from_context` 的提示词只写“按 Schema 2.2 抽取”，没有像全文链路那样要求输出 `field_evidence`，`validate_fields` 收到空证据，10 项全部判 missing——字段落库链路的故障，不是 OCR/识别不准。
+  2. `rag_extract.build_context` 用检索结果的 `parent_text` 拼上下文，而结构化单元的父块是它自己；索引里已有旧报告的结构化单元时，某页会先命中短句单元，整页原文被 `setdefault` 挤掉，模型看不到该页账户。
+  3. `vector_store.add()` 在 `reset()` 后仍尝试 `read_index`，每次重建都打一条“索引读取失败”告警，掩盖真实问题。
+- 处理：
+  1. `extract.py` 抽出 `SCHEMA_RULE / EVIDENCE_RULE / DETAIL_RULE` 三份共用规则，全文与向量两条链路都要求输出 10 个 `field_evidence`（找不到也要给 `value=null`），并补上 `overdue_periods` 取值规则与币种保留规则。
+  2. `build_context` 一律用 `pages` 表的整页原文拼上下文，结构化单元只作检索入口，不再覆盖页面文本。
+  3. `add()` 仅在索引文件存在时才读取旧索引，重建时直接新建。
+  4. 新增 `scripts/reprocess_job.py`：提示词或 Schema 变更后按向量库重跑已有任务，不必重新上传 PDF。
+- 预防：提示词/链路改动后必须同时断言“`fields` 10 项非空”和“明细条数 = 概要条数”，只验证报告 JSON 不算通过；上下文拼装只允许用整页原文，工具目录变更要跑 `pytest` 并核对 `chunks` 数。已落成 S65 用例与 `reprocess_job.py` 回归入口。
+- 版本节点：未提交（2026-12-08）。
+
+### P34 按板块 top-k 检索导致明细被截断
+- 现象：改成“向量库检索后抽取”的第一版，15 页样本只抽出 6 个信贷账户、2 条担保，术语只剩 4 条。
+- 原因：每个板块只取 top-4 块，信贷明细横跨 10 多页、每页多块，排名靠后的账户页被截掉。
+- 处理：`rag_extract.build_context` 改为按该任务块总数检索（`top_k = chunks 总数`），按页码去重后拼上下文（上限 6 万字），仍全部经 FAISS/BM25 检索得到；重跑后恢复 15/2/4/10/12/5/17。`mode=rag` 落库，索引不可用自动回退全文。
+- 预防：检索式抽取不能按“每板块固定 top-k”覆盖长表格；按文档规模调整召回量，并用“明细条数 vs 概要”勾稽做回归断言。
+- 版本节点：未提交（2026-12-08）。
+
+### P33 Agent 递归 100 次、界面一直转圈
+- 现象：UI 提问后一直跑，最终报 `GraphRecursionError: Recursion limit of 100 reached`；日志里 `/v1/search` 连续 20+ 次 `422`。
+- 原因：模型给 `search_report` 传了超出接口范围的 `top_k`（接口限制 1–20）或空 query，中台返回 422；Agent 把错误当可重试，反复调用直到递归上限。
+- 处理：在 `agent.py` 两个检索工具入口夹紧参数（`top_k` 夹到 1–20 / 1–10，query 去空并截到 200 字），不让非法值到达中台。重启后实测同一问题 5 条消息内结束，无 422、无递归。
+- 预防：工具边界先做参数校验，非法值在本地修正，不把 4xx 当可重试；UI 侧遇到 4xx 应直接返回错误而不是继续调工具。
+- 版本节点：未提交（2026-12-08）。
+
+### P32 OCR 只存了整页文本，没有把原始 JSON 交给模型
+- 现象：用户要求“上传 PDF → 百度 OCR → 识别后的 JSON → DeepSeek 分析”，但之前 `BaiduOCRProvider` 只把 `words_result` 拼成整页文本存 `pages`，OCR 的 `probability` / `location` 全部丢弃，也没有独立脚本可单跑。
+- 原因：OCR 适配层按“给抽取提供文本”设计，接口只返回 `{页码: 文本}`；主流程沿用原文拼接提示词。
+- 处理：`BaiduOCRProvider` 新增 `ocr_pdf_json`（`pdf_file` + `pdf_file_num` + `probability=true`，返回 `words/probability/location`）；新增 `scripts/ocr_json_pipeline.py`，先落原始 OCR JSON，再把逐行 JSON（page/min_conf/lines）交给 DeepSeek，输出 Schema 2.2 报告。复跑 S62：15/2/4/10/12/5/18，0 警告，prompt 15,828 token。
+- 预防：涉及“原始响应”的需求，先落原始 JSON 再谈解析；脚本输出固定两份文件（`*_ocr.json`、`*_report.json`），避免只留加工结果。
+- 版本节点：未提交（2026-12-08）。
+
+### P31 提示词硬性“每类最多 10 条”导致明细被截断、勾稽全红
+- 现象：15 页公开样本识别结果只有 380 行，`credit_details`/`query_records` 各 10 条，和概要的 15 账户、13 查询对不上，3 条勾稽警告把汇总字段打成 `uncertain`；用户反馈“JSON 只有两百多行，明显不对”。
+- 原因：`extract.py` 的旧版用户提示词（已删除）写着“各最多 10 条、总输出不超过 3000 字”，模型严格照做；同时担保责任/被追偿没有独立数组，只能混进 `credit_details`，条数天然对不上。
+- 处理：删掉条数/字数上限，改为“有多少条输出多少条，不得省略、截断、合并”；Schema 升到 2.1，新增 `recovery_records`（被追偿）与 `guarantee_records`（担保责任），勾稽直接比对这两个数组。复跑 S58：15/2/4 条、查询 12 条、0 警告、499 行；后续 S59 扩到 Schema 2.2（账户 19 键 + `glossary`）。
+- 预防：明细完整性写进 skill 且要求“汇总=明细条数”；新增 `test_guarantee_count_checked_against_guarantee_records`；每次改提示词/ skill 后必须重启 8021 并用公开样本复跑，检查 `warnings` 是否为 0。
+- 版本节点：未提交（2026-12-08）。
+
+### P30 装完 sentence-transformers 后测试卡死，全量从 10 秒变 8 分钟
+- 现象：依赖装好后 `pytest -q` 长时间无输出、CPU 持续占用；单个 `test_extract.py` 用例也卡住。
+- 原因：测试默认 `EMBEDDING_MODEL=BAAI/bge-m3` 是远程仓库 ID，`SentenceTransformer` 初始化时尝试联网下载/重试；本机到 HuggingFace 不通，卡在重试与 DNS 超时。
+- 处理：`BGEM3Embedder._ensure_model` 先判断模型名是否为本机目录，不是就直接抛 `EmbeddingUnavailable`，请求期不再联网；测试恢复 10 秒、73 passed。
+- 预防：模型只允许本地目录（报告数据不出网，模型也不临时下载）；新增用例 `test_remote_model_id_is_not_downloaded_at_request_time`，断网环境必须能跑全量测试。
+- 版本节点：未提交（2026-12-08）。
+
+### P29 httpx INFO 日志把百度 OCR 的 access_token 打进控制台
+- 现象：识别服务日志出现 `POST https://aip.baidubce.com/rest/2.0/ocr/v1/accurate_basic?access_token=24.7fcc...`。
+- 原因：根日志级别 INFO，`httpx` 在 INFO 记录完整请求 URL，令牌在查询串里；脱敏过滤器只覆盖证件号和手机号，不认 URL 参数。
+- 处理：`setup_logging()` 把 `httpx` / `httpcore` 固定为 WARNING；新增 `test_httpx_url_with_access_token_not_logged_at_info`，并做反向验证（改回 INFO 时测试必须变红）。
+- 预防：第三方请求库默认 WARNING；日志里出现 `access_token=`、`token=`、`key=` 一律按事故处理；新增外部接口时先看它的日志级别。
+- 版本节点：未提交（2026-12-08）。
+
+### P28 BGE-M3 权重从 hf-mirror 下载只有约 30KB/s
+- 现象：`Invoke-WebRequest` 从 hf-mirror 下 95MB 权重，5 分钟只下 6MB；BGE-M3 约 2.3GB，按此速度要两小时以上。
+- 原因：hf-mirror 对本机连接限速，且 PowerShell 5 的 `Invoke-WebRequest` 大文件吞吐更差；pip 走阿里云约 160KB/s，ModelScope 分片实测约 1.5MB/s。
+- 处理：模型改用 `BAAI/bge-small-zh-v1.5`（24M 参数、512 维、CPU 推理足够快），数字权重改从 ModelScope 用 `curl.exe` 下载到 `data/models/bge-small-zh-v1.5`；约 70 秒完成。
+- 预防：下载大模型先用 `curl -r 0-10485759` 测 10MB 的实际速度再决定源；国内优先 ModelScope，hf-mirror 只作备选；不把服务启动依赖放在大模型下载上，没下完就用 BM25 跑通。
+- 版本节点：未提交（2026-12-08）。
 
 ### P27 前端 hydration 失败：浏览器自动翻译改写 DOM
 - 现象：`localhost:3000` 报 `Hydration failed because the server rendered text didn't match the client`，差异是服务端中文“欢迎来到独立聊天室”与客户端英文 `Welcome to Standalone Chat`，且 `<h1>` 上多出 `_msttexthash` / `_msthash` 属性。

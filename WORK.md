@@ -30,25 +30,32 @@
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（66 条通过）。
-  - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`POST /v1/search`（BM25 + FAISS，向量不可用自动降级）、`POST /v1/search/samples`（内部样本检索）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（77 条通过）。
+  - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
+  - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
   - 解析（卡 3）：上传后后台逐页抽文本与坐标，文本少于 `OCR_MIN_CHARS`（默认 30）的页走百度 OCR（可切本地 RapidOCR）；结果写 `pages` 表；扫描页无密钥或 OCR 失败时任务 `failed` + `OCR_FAILED`。
-  - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。
-  - 检索与样本（卡 6）：板块文本写 `chunks`，BGE-M3 + FAISS 建索引，BM25 混合检索；向量模型未安装时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
+  - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。Schema 2.2（2026-12-08）：`credit_details` 扩到 19 个键（含 `repayment_status_raw` 原文状态串）、新增 `recovery_records` / `guarantee_records` / `glossary`，明细全量输出；公开样本 15/2/4/12/17 条、0 警告、850 行（S59）。token 预算默认 40000。
+  - 检索与样本（卡 6）：**页级父子块**——页内按约 300 字、块间 50 字重叠切子块写 `chunks`，父块直接用 `pages.text` 整页；BGE-M3 + FAISS 建索引，BM25 混合检索；`/v1/search` 返回命中子块 `text` 与同页 `parent_text`。抽取后把 JSON 明细转成 65 条事实句（`section=结构化:*`，`app/units.py`）入同一索引，事实检索优先命中（S61）；旧任务用 `scripts/backfill_units.py` 回填。向量模型不可用时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
   - 留存与计量（卡 5）：PDF 24h、结果 30 天，启动时与任务结束后清理，删除动作写审计；`usage` 记录模型 token/耗时；`GET /v1/reports` 返回 `usage`。
   - 数据目录 `middle-platform/data/`（SQLite、上传文件、`index/`，已 gitignore）；`/health` 返回服务、数据库、数据边界、向量库。
   - 配置只从环境变量/`.env` 读；非法值启动即报字段名，模型名含 `pro` 直接拒绝；老库自动补 `progress`、`stored_path` 两列。
 - 向量库选型：**FAISS**（`faiss-cpu`，索引文件 + SQLite 存元数据），2026-12-08 按用户要求由 Chroma 变更；卡 6 落地。
-- RAG 已集成（卡 6）：板块文本写 `chunks`；BGE-M3 适配器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码；向量模型未安装时自动降级 BM25。
-- Agent（卡 7）：`deepagent-backend/agent.py` 已接系统提示词 + skill，工具为 `get_job_status`、`get_report_fields`、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。
+- 向量模型（2026-12-08 启用）：`BAAI/bge-small-zh-v1.5`（512 维，24M 参数，CPU 推理），权重在 `middle-platform/data/models/bge-small-zh-v1.5`（已 gitignore），`.env` 的 `EMBEDDING_MODEL` 指向该**本地目录**。只加载本地权重，请求期不联网下载；目录不存在时自动降级 BM25。来源：ModelScope（hf-mirror 实测约 160KB/s，ModelScope 约 1.5MB/s）。
+- 旧任务（第 2 轮之前建的任务）`chunks` 没有向量、也没有 `.faiss`，检索默认走 BM25；有 `reports` 的旧任务可用 `python scripts/backfill_units.py [--job-id j_xxx]` 补结构化单元并重建整任务索引，不重跑模型。
+- 日志：`httpx` / `httpcore` 日志级别固定 WARNING，避免百度 OCR 的 `access_token` 随完整 URL 落盘（P29）。
+- 板块标签已知问题：公开样本第 6 页表格里的“本人声明”被当成板块标题，导致第 6–11 页子块的 `section` 标成“声明与异议”（只影响标签，不影响检索命中和 `parent_text`）；已在欠债表记录。
+- RAG 已集成（卡 6）：页内 300 字子块写 `chunks`（父块=整页 `pages.text`）；嵌入器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码、子块 `text` 与整页 `parent_text`；向量模型未安装时自动降级 BM25。
+- 抽取也走向量库（2026-12-08，S64）：索引建好后由 `rag_extract.build_context` 按块总数检索、按页去重拼上下文，再交模型出报告，`reports.summary.mode=rag`；索引不可用或上下文不足时自动回退全文抽取。开关 `RETRIEVAL_EXTRACT`（默认 true）。
+- Agent（卡 7）：`deepagent-backend/agent.py` 已接系统提示词 + skill，工具为 `get_job_status`、`get_report_fields`、`get_report_details`（Schema 2.2 全量明细，S60）、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。
 - 基准评测（卡 7）：`middle-platform/evaluation/benchmark.py`，用 recognition-api 的 `.venv` 跑；关键字段（姓名/证件号/报告编号/报告时间）不一致退出码 1。实测 10/10 字段一致。
 - 提示词与长期记忆：`middle-platform/deepagent-backend/prompts/credit_report_extract_system_prompt.md`、`skill_credit_report_extract.md`（Schema 2.0、字段词典、纠错与脱敏规则）；提示词或 skill 改动需重跑同一批用例。
 - OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 2026-12-08 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
 - 上传入口（单份 PDF）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json`，输出为完整结果 JSON，退出码 0 成功 / 1 任务失败 / 2 参数错误 / 3 服务不可用。
+- OCR JSON 入口（S62）：`python scripts\ocr_json_pipeline.py 报告.pdf --out-dir ..\data\ocr_runs`，百度 OCR 逐页原始 JSON（words/probability/location）落 `*_ocr.json`，再以逐行 JSON（page/min_conf/lines）交 DeepSeek 出 `*_report.json`；独立于主 pipeline，密钥只读 `.env`。
 - 限额（2026-12-08）：SLA 电子件 90 秒、含扫描页 180 秒，超时落 `TASK_TIMEOUT`（504）；单份模型 token 预算 20000，超出只写警告、保留结果。
 - 壳健康检查：`http://127.0.0.1:8011/health.php` 返回 `{status, database, redis}`，异常 503；只报可用性，不返回连接信息。
-- Agent UI 联调（2026-12-08，S51）：`localhost:3000` + `127.0.0.1:2024` + assistant `credit` 问答通过；`langgraph dev` 不热加载 `agent.py`，改工具或提示词后必须重启 2024 并重跑一条问答。
+- Agent UI 联调（2026-12-08，S51/S60）：`localhost:3000` + `127.0.0.1:2024` + assistant `credit` 问答通过；`langgraph dev` 会通过 WatchFiles 监听 `agent.py` 自动重载，但改工具或提示词后仍以重启 2024 并重跑一条问答为准确认。本地测试要设 `RECOGNITION_USER_ID` 与任务归属一致（S60 设为 `public-sample-6`）。
 - UI 补丁：`deep-agents-ui/src/app/layout.tsx` 的 `<html>` 加 `translate="no"` 与 `notranslate` meta，防止 Edge/Chrome 自动翻译改写 DOM 导致 hydration 报错（P27）；该目录是独立 git 仓库，补丁为本地改动。
 
 ## 环境事实（2026-12-07 实测）
@@ -82,6 +89,37 @@
 - 文档已补：`README.md`、`problem.md`、`验证记录.md`、业务/产品/技术/接口四段、遗漏项清单、收尾与欠债表。
 - 中台骨架已启动：UI 3000、LangGraph 2024、assistant `credit`；DeepSeek `deepseek-flash` 端到端通过。
 - **第 2 轮开工前必须提醒（高优先级）**：确认 DeepSeek Flash（`deepseek-flash`）的数据边界（报告原文能否出内网、脱敏/授权/留存）；当前轮不处理。
+
+## 第 3 轮状态（2026-12-08）
+
+- 壳侧新增独立模块 `crmeb-v8/backend/modules/credit_recognition/`（Controller / Service / Client / DAO / Model），只通过 HTTP 调中台；`backend/app/`、`backend/crmeb/`、`backend/driver/` 零改动。
+- 接口：`POST /api/v2/credit/upload`、`GET /api/v2/credit/job/{job_id}`、`GET /api/v2/credit/report/{job_id}`、`GET /api/v2/credit/quota`，均需登录。
+- H5：`src/pages-modules/credit_recognition/`（上传页 + 结果页），分包自动注册，不改 `src/pages.json`。
+- 配置：`backend/.env` 的 `[RECOGNITION] BASE_URL / API_KEY / USER_PREFIX`；新用户送 1 次，上传成功扣 1，任务失败自动退回，同文件哈希不重复扣。
+- 建表：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php`。
+- 验证：S68–S77 全部通过；实测任务 `j_fca9b609107d422b`（成功）、`j_fda6de2c785a4720`（失败退次）。
+- 操作注意：已在运行的 H5 dev server 需重启一次才能识别新增分包；H5 是 history 路由（URL 不带 `#`）。
+
+## 欠债表（2026-12-08）
+
+| # | 项 | 卡上线 | 计划 |
+|---|---|---|---|
+| 1 | 微信小程序端未编译 | 否 | 第 4 轮 |
+| 2 | 支付/短信/对象存储未配置 | 是 | 上线前 |
+| 3 | Redis 无开机自启 | 否 | 需要时做计划任务 |
+| 4 | Deep Agent 单次约 2750 prompt tokens | 否 | 提示压缩，未排期 |
+| 5 | 中台 `DELETE /v1/reports/{job_id}` 未实现 | 是（合规） | 下一轮补 |
+| 6 | 百度 OCR 真机只验合成件 | 是 | 需用户授权真实报告 |
+| 7 | 本地 RapidOCR 未安装 | 否 | 需要时装 |
+| 8 | `section` 板块标签误判（第 6–11 页） | 否 | 未排期 |
+| 9 | OCR 行置信度未落库 | 否 | 未排期 |
+| 10 | 旧任务无向量索引 | 否 | 需要时回填 |
+| 11 | 聊天展示原始 PII | 是 | 第 4 轮 |
+| 12 | 前端未接 19 键明细/术语/原文块 | 否 | 第 4 轮 |
+| 13 | 结构化 completion 接近 8192 上限 | 否 | 扩字段前分批 |
+| 14 | 超 20 页报告提示词截断 | 否 | 待评估 |
+| 15 | 壳 `/health.php` 503 分支未复测 | 否 | 需要时补测 |
+| 16 | 同文件失败后无法重试（中台哈希幂等） | 否 | 随 #5 一起补 |
 
 ## 启动命令（已实测部分）
 - 缓存（WSL，前台运行，需保持这个进程）：

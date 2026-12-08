@@ -51,7 +51,8 @@ class FaissIndex:
         import numpy as np
 
         matrix = np.asarray(vectors, dtype="float32")
-        index = self._load()
+        # reset() 之后文件已删除，直接新建；文件存在时才按追加读取
+        index = self._load() if self.exists else None
         if index is None or index.d != matrix.shape[1]:
             index = self._create(matrix.shape[1])
         index.add_with_ids(matrix, np.asarray(ids, dtype="int64"))

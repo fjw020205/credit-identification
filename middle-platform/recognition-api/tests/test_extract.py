@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.errors import ApiError
+from app.extract import _normalize_report
 from app.llm import DeepSeekClient
 from app.main import create_app
 from app.pages import StoredPage
@@ -18,6 +19,7 @@ from app.validate import (
     CORE_FIELDS,
     normalize_amount,
     normalize_date,
+    validate_fields,
 )
 
 USER = {"X-User-Id": "user-extract"}
@@ -103,7 +105,11 @@ def valid_response() -> dict:
         },
         "credit_details": [
             {"organization": "某银行", "business_type": "贷款", "page": 2},
-            {"organization": "某担保公司", "business_type": "担保", "page": 2},
+            {"organization": "某银行", "business_type": "贷记卡", "page": 2},
+        ],
+        "recovery_records": [],
+        "guarantee_records": [
+            {"organization": "某担保公司", "page": 2},
         ],
         "public_records": [],
         "query_records": [
@@ -400,6 +406,21 @@ def test_concurrent_write_not_blocked_during_llm(tmp_path):
         assert client.get(f"/v1/jobs/{job_id}", headers=USER).status_code == 200
 
 
+def test_guarantee_count_checked_against_guarantee_records():
+    response = valid_response()
+    response["guarantee_records"] = [{"account": "账户1", "page": 2}]
+    report = _normalize_report(response)
+    fields, warnings = validate_fields(response["field_evidence"], 15, report)
+    assert fields["guarantee_count"]["status"] == "ok"
+    assert not any("担保笔数" in warning for warning in warnings)
+
+    response["guarantee_records"] = []
+    report = _normalize_report(response)
+    fields, warnings = validate_fields(response["field_evidence"], 15, report)
+    assert fields["guarantee_count"]["status"] == "uncertain"
+    assert any("担保笔数" in warning for warning in warnings)
+
+
 def test_summary_line_not_treated_as_section_heading():
     pages = [
         StoredPage(
@@ -440,3 +461,35 @@ def test_llm_bad_json_raises():
     with pytest.raises(ApiError) as exc:
         _llm_returning("这不是 JSON").complete_json("s", "u")
     assert exc.value.code == "LLM_TIMEOUT"
+
+
+def test_glossary_and_extended_account_fields_kept(tmp_path):
+    response = valid_response()
+    response["glossary"] = [{"term": "C", "definition": "结清", "page": 15}]
+    response["credit_details"][0]["repayment_status_raw"] = "N" * 24
+    response["credit_details"][0]["account_id"] = "ACC-001"
+
+    with build_client(tmp_path, FakeLLM(response)) as client:
+        job_id, _ = run_job(client, sample_pdf())
+        body = client.get(f"/v1/reports/{job_id}", headers=USER).json()
+
+    assert body["report"]["glossary"][0]["definition"] == "结清"
+    account = body["report"]["credit_details"][0]
+    assert account["repayment_status_raw"] == "N" * 24
+    assert account["account_id"] == "ACC-001"
+
+
+def test_blocks_endpoint_returns_lines_and_checks_owner(tmp_path):
+    with build_client(tmp_path, FakeLLM(valid_response())) as client:
+        job_id, _ = run_job(client, sample_pdf())
+        resp = client.get(f"/v1/reports/{job_id}/blocks", headers=USER)
+        other = client.get(
+            f"/v1/reports/{job_id}/blocks", headers={"X-User-Id": "someone-else"}
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["count"] == len(body["blocks"])
+    assert body["count"] > 0
+    assert all(isinstance(item["words"], str) and item["page"] >= 1 for item in body["blocks"])
+    assert other.status_code == 404
