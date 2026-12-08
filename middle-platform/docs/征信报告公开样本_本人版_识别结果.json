@@ -1,0 +1,380 @@
+{
+  "job_id": "j_22d4635ae2b3480b",
+  "status": "succeeded",
+  "schema_version": "2.0",
+  "fields": {
+    "name": {
+      "value": "信小达",
+      "raw": "信小达",
+      "page": 1,
+      "status": "ok",
+      "confidence": 0.99,
+      "alternatives": []
+    },
+    "id_type": {
+      "value": "身份证",
+      "raw": "身份证",
+      "page": 1,
+      "status": "ok",
+      "confidence": 0.99,
+      "alternatives": []
+    },
+    "id_number": {
+      "value": "622926198108151111",
+      "raw": "622926198108151111",
+      "page": 1,
+      "status": "uncertain",
+      "confidence": 0.95,
+      "alternatives": []
+    },
+    "report_id": {
+      "value": "2025052510051518624525",
+      "raw": "2025052510051518624525",
+      "page": 1,
+      "status": "ok",
+      "confidence": 0.99,
+      "alternatives": []
+    },
+    "report_time": {
+      "value": "2025-05-25",
+      "raw": "2025.05.25 10:05:15",
+      "page": 1,
+      "status": "ok",
+      "confidence": 0.99,
+      "alternatives": []
+    },
+    "credit_account_count": {
+      "value": 15,
+      "raw": "合计15",
+      "page": 2,
+      "status": "uncertain",
+      "confidence": 0.95,
+      "alternatives": []
+    },
+    "overdue_account_count": {
+      "value": 7,
+      "raw": "非循环贷账户3、循环贷账户一1、循环贷账户二1、贷记卡账户2",
+      "page": 2,
+      "status": "ok",
+      "confidence": 0.9,
+      "alternatives": []
+    },
+    "overdue_amount": {
+      "value": 54625.0,
+      "raw": "单月最高逾期/透支总额54,625",
+      "page": 2,
+      "status": "ok",
+      "confidence": 0.9,
+      "alternatives": []
+    },
+    "query_record_count": {
+      "value": 13,
+      "raw": "机构查询9条+本人查询3条",
+      "page": 13,
+      "status": "uncertain",
+      "confidence": 0.95,
+      "alternatives": []
+    },
+    "guarantee_count": {
+      "value": 2,
+      "raw": "为个人担保责任账户数1、为企业担保责任账户数1",
+      "page": 2,
+      "status": "uncertain",
+      "confidence": 0.9,
+      "alternatives": []
+    }
+  },
+  "sections": [
+    {
+      "name": "报告头",
+      "page": 1
+    },
+    {
+      "name": "信息概要",
+      "page": 1
+    },
+    {
+      "name": "个人基本信息",
+      "page": 1
+    },
+    {
+      "name": "声明与异议",
+      "page": 2
+    },
+    {
+      "name": "公共信息明细",
+      "page": 3
+    },
+    {
+      "name": "查询记录",
+      "page": 4
+    },
+    {
+      "name": "信贷交易信息明细",
+      "page": 4
+    }
+  ],
+  "warnings": [
+    "信贷账户数 15 与明细条数 10 不一致",
+    "查询记录条数 13 与查询明细条数 10 不一致",
+    "担保笔数 2 与担保明细条数 0 不一致"
+  ],
+  "report": {
+    "report_meta": {
+      "report_id": "2025052510051518624525",
+      "query_time": "2025-05-25",
+      "subject_name": "信小达",
+      "id_type": "身份证",
+      "id_number": "622926198108151111",
+      "query_org": "中国人民银行营业管理部",
+      "query_reason": "本人查询（临柜）",
+      "schema_version": "2.0",
+      "overall_confidence": 0.95
+    },
+    "personal_info": {
+      "name": "信小达",
+      "id_number": "622926198108151111",
+      "gender": "男",
+      "birth_date": "1981-08-15",
+      "marital_status": "已婚",
+      "education": "本科",
+      "address": "某市某大厦A座301室",
+      "phone": "13811234567",
+      "confidence": 0.95
+    },
+    "credit_summary": {
+      "loan_count": 10,
+      "credit_card_count": 5,
+      "overdue_count": 7,
+      "total_debt_amount": 2418333.0,
+      "confidence": 0.9
+    },
+    "credit_details": [
+      {
+        "institution": "样例住房公积金管理中心",
+        "business_type": "个人住房公积金贷款",
+        "credit_limit": 300000.0,
+        "balance": 260000.0,
+        "status": "正常",
+        "overdue_periods": 0,
+        "page": 4
+      },
+      {
+        "institution": "样例银行1某分行",
+        "business_type": "个人商用房贷款",
+        "credit_limit": 2200000.0,
+        "balance": 2053333.0,
+        "status": "正常",
+        "overdue_periods": 0,
+        "page": 4
+      },
+      {
+        "institution": "样例汽车金融公司",
+        "business_type": "个人汽车消费贷款",
+        "credit_limit": 120000.0,
+        "balance": 105000.0,
+        "status": "逾期",
+        "overdue_periods": 2,
+        "page": 5
+      },
+      {
+        "institution": "样例银行4某分行",
+        "business_type": "个人住房公积金贷款",
+        "credit_limit": 200000.0,
+        "balance": null,
+        "status": "转出",
+        "overdue_periods": null,
+        "page": 5
+      },
+      {
+        "institution": "样例银行5某分行",
+        "business_type": "个人经营性贷款",
+        "credit_limit": 85000.0,
+        "balance": 0.0,
+        "status": "结清",
+        "overdue_periods": 0,
+        "page": 6
+      },
+      {
+        "institution": "样例银行1某分行",
+        "business_type": "其他个人消费贷款",
+        "credit_limit": 50000.0,
+        "balance": 0.0,
+        "status": "结清",
+        "overdue_periods": 0,
+        "page": 6
+      },
+      {
+        "institution": "样例消费金融公司2",
+        "business_type": "其他个人消费贷款",
+        "credit_limit": 70000.0,
+        "balance": 35000.0,
+        "status": "逾期",
+        "overdue_periods": 2,
+        "page": 7
+      },
+      {
+        "institution": "样例小额贷款公司",
+        "business_type": "其他个人消费贷款",
+        "credit_limit": 30000.0,
+        "balance": 0.0,
+        "status": "结清",
+        "overdue_periods": 0,
+        "page": 7
+      },
+      {
+        "institution": "样例银行3某分行",
+        "business_type": "其他个人消费贷款",
+        "credit_limit": 50000.0,
+        "balance": 5000.0,
+        "status": "正常",
+        "overdue_periods": 0,
+        "page": 7
+      },
+      {
+        "institution": "样例消费金融公司1",
+        "business_type": "其他个人消费贷款",
+        "credit_limit": 10000.0,
+        "balance": 0.0,
+        "status": "结清",
+        "overdue_periods": 0,
+        "page": 8
+      }
+    ],
+    "public_records": [
+      {
+        "type": "欠税记录",
+        "content": "欠税总额500元",
+        "date": "2023-03-17",
+        "institution": "某市高新区地方税务局",
+        "page": 12
+      },
+      {
+        "type": "民事判决记录",
+        "content": "赔偿原告王五200,000元",
+        "date": "2023-10-11",
+        "institution": "某市高新区人民法院",
+        "page": 12
+      },
+      {
+        "type": "民事判决记录",
+        "content": "赔偿原告李四500,000元",
+        "date": "2022-07-09",
+        "institution": "某市人民法院",
+        "page": 12
+      },
+      {
+        "type": "强制执行记录",
+        "content": "执行标的220,000元",
+        "date": "2024-01-11",
+        "institution": "某市高新区人民法院",
+        "page": 12
+      },
+      {
+        "type": "强制执行记录",
+        "content": "执行标的420,000元",
+        "date": "2022-12-15",
+        "institution": "某市人民法院",
+        "page": 12
+      },
+      {
+        "type": "行政处罚记录",
+        "content": "没收违法所得、没收非法财务400元",
+        "date": "2021-08",
+        "institution": "某市高新区地方税务局",
+        "page": 13
+      }
+    ],
+    "query_records": [
+      {
+        "query_date": "2025-05-12",
+        "query_org": "样例银行8",
+        "query_reason": "贷款审批",
+        "page": 13
+      },
+      {
+        "query_date": "2025-04-22",
+        "query_org": "样例银行6",
+        "query_reason": "贷款审批",
+        "page": 13
+      },
+      {
+        "query_date": "2024-05-31",
+        "query_org": "样例银行1",
+        "query_reason": "贷后管理",
+        "page": 13
+      },
+      {
+        "query_date": "2024-05-20",
+        "query_org": "样例银行7",
+        "query_reason": "信用卡审批",
+        "page": 13
+      },
+      {
+        "query_date": "2024-04-14",
+        "query_org": "样例银行3",
+        "query_reason": "贷后管理",
+        "page": 13
+      },
+      {
+        "query_date": "2023-12-10",
+        "query_org": "样例财险公司",
+        "query_reason": "保前审查",
+        "page": 13
+      },
+      {
+        "query_date": "2023-11-16",
+        "query_org": "样例银行4",
+        "query_reason": "贷后管理",
+        "page": 13
+      },
+      {
+        "query_date": "2023-09-03",
+        "query_org": "样例信托公司",
+        "query_reason": "贷款审批",
+        "page": 13
+      },
+      {
+        "query_date": "2023-08-10",
+        "query_org": "样例银行5",
+        "query_reason": "贷后管理",
+        "page": 13
+      },
+      {
+        "query_date": "2025-05-13",
+        "query_org": "本人",
+        "query_reason": "本人查询（互联网个人信用信息服务平台）",
+        "page": 13
+      }
+    ],
+    "declarations": [
+      {
+        "type": "异议",
+        "content": "职业信息正处在异议处理期。",
+        "page": 2
+      },
+      {
+        "type": "声明",
+        "content": "本人于2021年2月发生的逾期是因出差没有及时还款造成。",
+        "page": 6
+      },
+      {
+        "type": "异议",
+        "content": "该笔业务正处于异议处理中。",
+        "page": 9
+      },
+      {
+        "type": "异议",
+        "content": "信用报告存在信息缺失。",
+        "page": 13
+      }
+    ]
+  },
+  "mode": "llm",
+  "usage": {
+    "model": "deepseek-flash",
+    "prompt_tokens": 15941,
+    "completion_tokens": 2198,
+    "latency_ms": 7608
+  }
+}
