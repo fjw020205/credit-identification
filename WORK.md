@@ -46,6 +46,8 @@
 - 提示词与长期记忆：`middle-platform/deepagent-backend/prompts/credit_report_extract_system_prompt.md`、`skill_credit_report_extract.md`（Schema 2.0、字段词典、纠错与脱敏规则）；提示词或 skill 改动需重跑同一批用例。
 - OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 2026-12-08 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
 - 上传入口（单份 PDF）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json`，输出为完整结果 JSON，退出码 0 成功 / 1 任务失败 / 2 参数错误 / 3 服务不可用。
+- 限额（2026-12-08）：SLA 电子件 90 秒、含扫描页 180 秒，超时落 `TASK_TIMEOUT`（504）；单份模型 token 预算 20000，超出只写警告、保留结果。
+- 壳健康检查：`http://127.0.0.1:8011/health.php` 返回 `{status, database, redis}`，异常 503；只报可用性，不返回连接信息。
 
 ## 环境事实（2026-12-07 实测）
 - 系统：Windows，PowerShell 5。
@@ -68,7 +70,8 @@
 
 - 第 1 轮壳已跑通：后端 8011、管理端 1619、H5 8080 同时在线；全量重启后三端仍返回 200。
 - 收尾复跑（2026-12-08）：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
-- 第一轮已关轮：遗漏项暂不勾选、Git 暂不提交，均为已知延后项。
+- 第一轮已关轮：遗漏项已于 2026-12-08 逐条核对归档（见 `spec.md`）；根仓库同日建仓并打 tag `v0.2.0`。
+- 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
 - 管理端登录成功，进入 `/admin/index`；H5 首页跳转 `/pages/index/index`，主要接口无 500。
 - 登录页窄屏修复：断点 768→1200；814px 下 swiper 隐藏、卡片居中、无横向溢出、logo 正常；宽屏仍保留 swiper。
 - 管理端 30 秒超时已修复（2026-12-08）：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。

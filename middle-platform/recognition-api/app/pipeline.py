@@ -4,6 +4,7 @@
 """
 
 import logging
+import time
 from pathlib import Path
 
 from . import db, jobs
@@ -37,14 +38,20 @@ def process_job(
 
         jobs.transition(conn, job_id, "processing", progress=10)
         conn.commit()
+        started = _now()
 
         try:
             pages = extract_pages(Path(job["stored_path"] or ""))
             low_pages = [p.page for p in pages if needs_ocr(p, cfg.ocr_min_chars)]
+            # 有扫描页按扫描件 SLA，否则按电子件；每段外部调用后都检查一次
+            sla_seconds = (
+                cfg.sla_seconds_scanned if low_pages else cfg.sla_seconds_electronic
+            )
             ocr_texts: dict[int, str] = {}
             if low_pages:
                 ocr = provider or get_provider(cfg)
                 ocr_texts = ocr.ocr_pages(Path(job["stored_path"] or ""), low_pages)
+                _ensure_within_deadline(started, sla_seconds)
 
             stored = [
                 StoredPage(
@@ -61,6 +68,7 @@ def process_job(
 
             embedder = embedder or get_embedder(cfg)
             index_job(conn, job_id, stored, cfg, embedder)
+            _ensure_within_deadline(started, sla_seconds)
 
             client = llm_client
             if client is None and cfg.deepseek_api_key is not None:
@@ -72,8 +80,9 @@ def process_job(
             if client is not None:
                 try:
                     _report, fields, warnings = extract_and_store(
-                        conn, job_id, stored, client
+                        conn, job_id, stored, client, cfg.llm_token_budget
                     )
+                    _ensure_within_deadline(started, sla_seconds)
                     try:
                         maybe_save_sample(
                             conn, job_id, stored, fields, warnings, cfg, embedder
@@ -97,6 +106,17 @@ def process_job(
             _fail(conn, job_id, "FILE_CORRUPT", "PDF 处理失败")
 
         _cleanup(conn, cfg)
+
+
+def _now() -> float:
+    """抽出时间源，测试可直接替换，避免 patch 全局 time 模块。"""
+    return time.monotonic()
+
+
+def _ensure_within_deadline(started: float, sla_seconds: int) -> None:
+    """超过 SLA 立即失败，不再继续消耗 OCR/模型调用。"""
+    if _now() - started > sla_seconds:
+        raise ApiError("TASK_TIMEOUT", f"处理超过 {sla_seconds} 秒未完成")
 
 
 def _record_usage(conn, job_id: str, client: LLMClient) -> None:

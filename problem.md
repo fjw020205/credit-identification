@@ -4,6 +4,13 @@
 
 ## 2026-12-08 中台 recognition-api
 
+### P25 壳健康检查读 .env 报 INI 语法错误并泄露路径
+- 现象：`health.php` 用 `parse_ini_file` 读 `backend/.env`，页面报 `syntax error, unexpected '!' ... on line 12`，并把绝对路径回显到响应里。
+- 原因：CRMEB 的 `.env` 是 ThinkPHP 格式，值里带 `!`、`#` 等字符，不是标准 INI；PHP 警告受 `display_errors` 影响直接输出。
+- 处理：改成逐行解析（识别 `[SECTION]` 与 `KEY = value`，去引号），健康检查恢复正常 200；对外不返回异常细节。
+- 预防：壳侧读 `.env` 一律用框架 `Env` 或自写解析，不用 `parse_ini_file`；线上 `display_errors=Off`，避免路径与堆栈外泄。
+- 版本节点：未提交（2026-12-08）。
+
 ### P24 200DPI PNG 拼出的扫描测试样本超过上传上限
 - 现象：把 200DPI 页面渲染成 PNG 再插回 PDF，3 页生成 34.8MB，超过 20MB 上传上限，无法用来验证 OCR。
 - 原因：PNG 无损、体积大，逐页嵌入 PDF 后没有再次压缩。

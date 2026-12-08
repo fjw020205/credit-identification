@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     max_concurrency: int = Field(default=5, ge=1, le=50)
     sla_seconds_electronic: int = Field(default=90, ge=10)
     sla_seconds_scanned: int = Field(default=180, ge=10)
+    # 单份报告模型消耗上限；超出只告警、不丢弃结果
+    llm_token_budget: int = Field(default=20000, ge=100)
 
     # 留存
     retention_pdf_hours: int = Field(default=24, ge=1)

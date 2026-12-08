@@ -140,8 +140,23 @@ def extract_report(
     return report, fields, warnings, blocks
 
 
-def extract_and_store(conn, job_id: str, pages: list[StoredPage], client: LLMClient):
+def extract_and_store(
+    conn,
+    job_id: str,
+    pages: list[StoredPage],
+    client: LLMClient,
+    token_budget: int | None = None,
+):
     report, fields, warnings, blocks = extract_report(client, pages)
+    usage = getattr(client, "last_usage", None)
+    if token_budget and usage:
+        total = int(usage.get("prompt_tokens") or 0) + int(
+            usage.get("completion_tokens") or 0
+        )
+        if total > token_budget:
+            # 只告警不丢结果：结果已校验，超预算属于成本问题
+            logger.warning("任务 %s 模型消耗 %d tokens，超出预算 %d", job_id, total, token_budget)
+            warnings.append(f"模型消耗 {total} tokens，超出预算 {token_budget}")
     save_report(
         conn,
         job_id,

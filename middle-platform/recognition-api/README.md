@@ -41,7 +41,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-当前 66 条：配置默认值与非法值、`/health`、SQLite 建表、证件号/手机号脱敏、上传校验、哈希幂等、并发限制、越权 404、状态机、OCR 供应商约束、电子页文本/坐标落库、扫描页走 OCR、OCR 失败落 `failed`、百度 OCR 响应解析（MockTransport）、板块切分、10 字段抽取与页码、证件号校验位、姓名冲突、汇总/明细勾稽、缺失字段、非征信输入、模型重试与鉴权失败、模型 JSON 容错、模型调用期间并发写库、usage 记录、留存清理与审计、FAISS/BM25 检索、索引损坏降级、检索脱敏、样本库脱敏与准入。
+当前 69 条：配置默认值与非法值、`/health`、SQLite 建表、证件号/手机号脱敏、上传校验、哈希幂等、并发限制、越权 404、状态机、OCR 供应商约束、电子页文本/坐标落库、扫描页走 OCR、OCR 失败落 `failed`、百度 OCR 响应解析（MockTransport）、板块切分、10 字段抽取与页码、证件号校验位、姓名冲突、汇总/明细勾稽、缺失字段、非征信输入、模型重试与鉴权失败、模型 JSON 容错、模型调用期间并发写库、usage 记录、留存清理与审计、FAISS/BM25 检索、索引损坏降级、检索脱敏、样本库脱敏与准入、SLA 超时落 `TASK_TIMEOUT`、token 预算告警、加密 PDF 拒绝。
 
 ## 数据在哪
 
@@ -56,6 +56,8 @@ python -m venv .venv
 - 配置写错（`DATA_BOUNDARY`、`VECTOR_STORE`、`OCR_PROVIDER` 只接受固定取值，模型名含 `pro` 直接拒绝）会在启动时抛错；
 - `DATA_BOUNDARY=local` 却配 `OCR_PROVIDER=baidu` 会直接启动失败，避免原文外发；
 - 扫描页必须配百度密钥（或安装 `rapidocr_onnxruntime` 并切 `OCR_PROVIDER=local`），否则任务以 `OCR_FAILED` 失败，不会返回空结果；
+- SLA 超时以 `TASK_TIMEOUT`（504）落 `failed`：电子件 90 秒、含扫描页 180 秒，在 OCR 后、建索引后、抽取后各检查一次；后台线程无法强杀，只保证不再继续调用外部服务；
+- `LLM_TOKEN_BUDGET` 默认 20000：单份报告 prompt+completion 超出只写警告并保留结果，不丢已校验字段；
 - 百度 OCR 单页图片限制 10MB（base64 后），代码按 4MB 预检；超高分辨率扫描件先压缩再上传；
 - `OCR_MIN_CHARS` 默认 30：电子报告封面等短文本页也会被判为扫描页而走 OCR，成本敏感时按需调小；
 - 未配置 `DEEPSEEK_API_KEY` 时只解析、不抽取，`GET /v1/reports` 返回 404（本地调试用）；模型失败按 `LLM_TIMEOUT` / `LLM_AUTH_FAILED` 落 `failed`；
