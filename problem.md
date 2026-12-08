@@ -4,6 +4,13 @@
 
 ## 2026-12-08 中台 recognition-api
 
+### P26 LangGraph 未热加载 agent.py，UI 回答“未找到任务文件”
+- 现象：Deep Agents UI 能收发消息，但 Agent 回复“无法完成抽取（未找到任务文件）”，不调用任何中台工具。
+- 原因：2024 端口的 `langgraph dev` 是 10:43 启动的旧进程，早于卡 7 对 `agent.py` 的修改；该服务不热加载图定义。
+- 处理：结束旧进程后重启 `langgraph dev --port 2024`，再发同一问题，Agent 正常调用 `get_job_status` / `get_report_fields` / `list_uncertain_fields` 并回答“5000.00 元、第 1 页、无不确定字段”。
+- 预防：改 `agent.py`、提示词或 skill 后必须重启 2024 并重跑冒烟（`/runs/wait` 或 UI 一条问答）；写进 README 与 WORK。
+- 版本节点：未提交（2026-12-08）。
+
 ### P25 壳健康检查读 .env 报 INI 语法错误并泄露路径
 - 现象：`health.php` 用 `parse_ini_file` 读 `backend/.env`，页面报 `syntax error, unexpected '!' ... on line 12`，并把绝对路径回显到响应里。
 - 原因：CRMEB 的 `.env` 是 ThinkPHP 格式，值里带 `!`、`#` 等字符，不是标准 INI；PHP 警告受 `display_errors` 影响直接输出。

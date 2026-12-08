@@ -48,6 +48,7 @@
 - 上传入口（单份 PDF）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json`，输出为完整结果 JSON，退出码 0 成功 / 1 任务失败 / 2 参数错误 / 3 服务不可用。
 - 限额（2026-12-08）：SLA 电子件 90 秒、含扫描页 180 秒，超时落 `TASK_TIMEOUT`（504）；单份模型 token 预算 20000，超出只写警告、保留结果。
 - 壳健康检查：`http://127.0.0.1:8011/health.php` 返回 `{status, database, redis}`，异常 503；只报可用性，不返回连接信息。
+- Agent UI 联调（2026-12-08，S51）：`localhost:3000` + `127.0.0.1:2024` + assistant `credit` 问答通过；`langgraph dev` 不热加载 `agent.py`，改工具或提示词后必须重启 2024 并重跑一条问答。
 
 ## 环境事实（2026-12-07 实测）
 - 系统：Windows，PowerShell 5。
