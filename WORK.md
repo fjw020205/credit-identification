@@ -1,0 +1,116 @@
+# WORK.md
+
+## 定级
+**T2 + M**：有真实用户、写入敏感数据（征信报告）、运行期调用大模型。
+
+## 一句话目标
+用户上传二代征信报告 PDF，系统输出结构化 JSON、可视化报告页、可导出 PDF 报告与风险解读；关键字段零错误，其余字段准确率 ≥95%。
+
+## 阶段
+1. 壳：CRMEB v8.0 承载小程序端、用户、订单、次数包。**第 1 轮已收口（S1–S13）**。
+2. 中台：独立识别与分析服务，负责 PDF 解析、脱敏、抽取、校验、RAG、报告生成。
+3. 集成：壳通过 HTTP 调中台，壳不碰识别逻辑。
+
+## 目录约定
+- 壳：`crmeb-v8/`
+- 中台：`middle-platform/`
+  - `deep-agents-ui/`：Deep Agents 前端
+  - `deepagent-backend/`：Deep Agent 后端（LangGraph + DeepSeek）
+- 中台代码不得放进 `crmeb-v8/`；壳通过 HTTP 调中台。
+
+## 中台当前状态
+- UI：`middle-platform/deep-agents-ui`，Next.js，`http://localhost:3000`。
+- 后端：`middle-platform/deepagent-backend`，LangGraph，`http://127.0.0.1:2024`，Assistant ID `credit`。
+- UI 启动：`cd middle-platform\deep-agents-ui; npm run dev`
+- 后端启动：`cd middle-platform\deepagent-backend; .\.venv\Scripts\langgraph.exe dev --port 2024`
+- 已打补丁：`next.config.ts` 增加 `allowedDevOrigins: ["127.0.0.1"]`，解决 127.0.0.1 访问时 JS chunk 被拦截、hydration 失败。
+- 依赖：前端 npm + npmmirror + `--legacy-peer-deps`；后端官方 PyPI；`colorama` 修复 Windows 日志。
+- DeepSeek：`.env` 已配置，模型 ID `deepseek-flash`（不用 `deepseek-v4-pro`）；端到端已验证返回 `OK`。
+- 成本观察：简单对话约 2750 prompt tokens / 2 completion tokens，Deep Agent 默认提示较长，省 token 列入第 2 轮。
+- 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
+- 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
+  - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（66 条通过）。
+  - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`POST /v1/search`（BM25 + FAISS，向量不可用自动降级）、`POST /v1/search/samples`（内部样本检索）。
+  - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
+  - 解析（卡 3）：上传后后台逐页抽文本与坐标，文本少于 `OCR_MIN_CHARS`（默认 30）的页走百度 OCR（可切本地 RapidOCR）；结果写 `pages` 表；扫描页无密钥或 OCR 失败时任务 `failed` + `OCR_FAILED`。
+  - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。
+  - 检索与样本（卡 6）：板块文本写 `chunks`，BGE-M3 + FAISS 建索引，BM25 混合检索；向量模型未安装时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
+  - 留存与计量（卡 5）：PDF 24h、结果 30 天，启动时与任务结束后清理，删除动作写审计；`usage` 记录模型 token/耗时；`GET /v1/reports` 返回 `usage`。
+  - 数据目录 `middle-platform/data/`（SQLite、上传文件、`index/`，已 gitignore）；`/health` 返回服务、数据库、数据边界、向量库。
+  - 配置只从环境变量/`.env` 读；非法值启动即报字段名，模型名含 `pro` 直接拒绝；老库自动补 `progress`、`stored_path` 两列。
+- 向量库选型：**FAISS**（`faiss-cpu`，索引文件 + SQLite 存元数据），2026-12-08 按用户要求由 Chroma 变更；卡 6 落地。
+- RAG 已集成（卡 6）：板块文本写 `chunks`；BGE-M3 适配器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码；向量模型未安装时自动降级 BM25。
+- Agent（卡 7）：`deepagent-backend/agent.py` 已接系统提示词 + skill，工具为 `get_job_status`、`get_report_fields`、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。
+- 基准评测（卡 7）：`middle-platform/evaluation/benchmark.py`，用 recognition-api 的 `.venv` 跑；关键字段（姓名/证件号/报告编号/报告时间）不一致退出码 1。实测 10/10 字段一致。
+- 提示词与长期记忆：`middle-platform/deepagent-backend/prompts/credit_report_extract_system_prompt.md`、`skill_credit_report_extract.md`（Schema 2.0、字段词典、纠错与脱敏规则）；提示词或 skill 改动需重跑同一批用例。
+- OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 2026-12-08 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
+- 上传入口（单份 PDF）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json`，输出为完整结果 JSON，退出码 0 成功 / 1 任务失败 / 2 参数错误 / 3 服务不可用。
+
+## 环境事实（2026-12-07 实测）
+- 系统：Windows，PowerShell 5。
+- 壳源码：`crmeb-v8/`（CRMEB v8.0，默认分支，工作区干净）。
+- 壳技术栈：PHP 8.2–8.4（默认 8.4）+ ThinkPHP 8；管理端 Vue 3 + Vite；移动端 uni-app。
+- PHP：`tools/php84/php.exe`，**8.4.28 NTS**；统一用 `tools/php.cmd` 调用（会设置 PHPRC，否则 php.ini 不生效）。
+- PHP 扩展：已启用 curl、fileinfo、gd、mbstring、mysqli、openssl、pdo_mysql、zip、redis；bcmath 与 SimpleXML 内置。
+- Composer：`tools/composer.phar`，2.11.3；后端 `vendor/` 已完成安装。
+- MySQL：本机 **8.0.30** 已在 3306 运行（`MySQL80` 服务，自动启动）。业务库 `crmeb`，专用账号 `crmeb`，密码只写在 `backend/.env`；全局 `sql_mode=NO_ENGINE_SUBSTITUTION`（已 `SET PERSIST`，否则建表报 `Invalid default value for 'add_time'`）。
+- Redis：WSL2 Ubuntu-22.04 内 **6.0.16**，配置文件 `/etc/redis/credit.conf`，绑定 `127.0.0.1:6379`，`protected-mode yes`；密码在 `backend/.env` 的 `REDIS_PASSWORD`（2026-12-08 已从 123456 换成 32 位随机密码，不写进文档）。
+  - 启动：`wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-server /etc/redis/credit.conf"`（前台运行，需保持进程）。
+  - 复核：Windows 侧 127.0.0.1:6379 可连；LAN `192.168.1.13:6379` 与 WSL IP `172.17.7.65:6379` 均不可达；无 portproxy/防火墙放行。
+  - 旧密码已弃用；壳的 PHP 用 `.env` 新密码 `PING` 成功，不带密码返回 `NOAUTH`。
+  - Memurai 的 MSI 在本机报 2502/2503 与自定义动作错误 5，安装失败；7-Zip 下载也被网络阻断，故用 WSL 兜底。
+- Node：v22.23.4；npm 10.9.9；pnpm 12.16.1。
+- Docker：未安装，不使用。
+- 安装结果：CRMEB 安装向导已完成，144 张表、1 个管理员、22 个插件；`backend/public/install.lock` 已生成。本地默认管理员 `admin / crmeb.com`，上线前必须改。
+
+## 当前状态（2026-12-08）
+
+- 第 1 轮壳已跑通：后端 8011、管理端 1619、H5 8080 同时在线；全量重启后三端仍返回 200。
+- 收尾复跑（2026-12-08）：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
+- 第一轮已关轮：遗漏项暂不勾选、Git 暂不提交，均为已知延后项。
+- 管理端登录成功，进入 `/admin/index`；H5 首页跳转 `/pages/index/index`，主要接口无 500。
+- 登录页窄屏修复：断点 768→1200；814px 下 swiper 隐藏、卡片居中、无横向溢出、logo 正常；宽屏仍保留 swiper。
+- 管理端 30 秒超时已修复（2026-12-08）：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。
+- H5 首屏已提速（2026-12-08）：后端换成 nginx + 4 个 php-cgi 并启用 opcache；H5 FCP 2.6 秒、商品区 3.7 秒；样式完整，无丢失。
+- S1–S8 全部通过；S5 修复后复验：Redis 停止时 API 503 + 页面“缓存服务不可用，请稍后重试”+“重新连接”，恢复后首页正常。
+- 文档已补：`README.md`、`problem.md`、`验证记录.md`、业务/产品/技术/接口四段、遗漏项清单、收尾与欠债表。
+- 中台骨架已启动：UI 3000、LangGraph 2024、assistant `credit`；DeepSeek `deepseek-flash` 端到端通过。
+- **第 2 轮开工前必须提醒（高优先级）**：确认 DeepSeek Flash（`deepseek-flash`）的数据边界（报告原文能否出内网、脱敏/授权/留存）；当前轮不处理。
+
+## 启动命令（已实测部分）
+- 缓存（WSL，前台运行，需保持这个进程）：
+  `wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-server /etc/redis/credit.conf"`
+  说明：配置已含 `bind 127.0.0.1`、`protected-mode yes`、`requirepass`；`--daemonize yes` 在 WSL 里会随 WSL 退出而消失，不要用。
+- 后端：`tools\start-backend.bat`（nginx 监听 8011 + 4 个 php-cgi 监听 9000–9003）；停止用 `tools\stop-backend.bat`。已不再使用 `php think run` 内置服务器（单线程会让 H5 首屏接口排队）。
+  - nginx 配置：`tools\nginx\conf\nginx.conf`，root 指向 `crmeb-v8\backend\public`，upstream 轮询 9000–9003。
+  - php.ini 已启用 opcache（`tools/php84/php.ini`）。
+- 管理端：`crmeb-v8\frontend\admin` 下执行 `npm run dev`（默认 1619，/adminapi 代理 8011）
+- H5：`crmeb-v8\frontend\uni-app` 下执行 `npm run dev:h5 -- --port 8080`（5173–5175 被系统拒绝绑定，改用 8080）
+- 依赖安装：后端用 `tools/php.cmd tools/composer.phar install`；前端用 `npm install`
+- 内置 MCP 工具缓存为空时（`eb_ai_mcp_server.server_key='builtin'` 的 `tools` 为 NULL），禁止在 Web 请求里触发同步，否则自调用 8011 回环 15–30 秒；用 `tools/php.cmd` 跑独立 CLI 脚本调用 `McpServerServices::syncTools(1)` 写入缓存。
+- 识别服务（中台）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`（当前已启动，`/health` 200）
+- 队列 / 定时 / 长连接：本轮不启动，仅记录命令
+
+## 怎么测
+- 第 1 轮：S1–S8 全部实测通过（2026-12-08，S5 修复后复验），结果写进 `验证记录.md`。
+- 第 2 轮起：质量评测必须是可重复脚本，逐字段比对人工标注基准集。
+- 发现问题立即反馈并升级优先级，明确提醒用户修复；不静默降级、不自行压掉。
+
+## 不许动
+- 壳核心目录：`backend/app/`、`backend/crmeb/`、`backend/driver/` 公共部分、核心前端源码、安装 SQL。
+- 自定义代码只放 `backend/modules/` 或独立中台目录；升级不能被覆盖。
+- 已批准的例外：S5 页面级错误态补丁涉及 `frontend/uni-app/src/pages/index/index.vue`、`src/subpackage/diyComponents/pageDesign.vue`；登录页断点补丁涉及 `frontend/admin/src/pages/account/login/index.vue`（768→1200，用户批准方案 1）；升级时需保留/合并。
+- 真实征信报告、密钥、证书不进仓库、不进日志、不进模型提示词。
+- 不经批准不把报告原文交给第三方模型或存储。
+- 不做批量采集、转售、跨用户共享报告。
+
+## 峰值与边界（初值，实测后修正）
+- 单文件 ≤20MB、≤100 页；并发 5；单份处理 ≤90 秒。
+- 同一用户同时只允许 1 个处理中任务。
+- 报告仅本人可见；所有查看与导出写审计日志。
+
+## 质量口径
+- 关键字段：校验通过的自动结果错误数必须为 0；校验不通过一律标"待确认"，不进自动通过集合。
+- 其余字段：字段级准确率 ≥95%。
+- 没有人工标注基准集就没有验收，第 2 轮必须先建。

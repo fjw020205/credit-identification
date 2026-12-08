@@ -1,0 +1,27 @@
+# 嵌套的第三方仓库：各自用自己的 git，根仓库不跟踪
+crmeb-v8/
+middle-platform/deep-agents-ui/
+
+# 运行时数据、依赖与缓存
+middle-platform/data/
+.screenshots/
+**/.venv/
+**/node_modules/
+**/__pycache__/
+**/.pytest_cache/
+**/.next/
+**/.env
+
+# 本地工具链二进制与压缩包（体积大，可重复下载）
+tools/php84/
+tools/nginx/
+tools/redis-ext/
+tools/memurai/
+tools/*.zip
+tools/*.msi
+tools/install.log
+tools/composer.phar
+
+# 本地调试产物
+edge-console.log
+ui-dom.html

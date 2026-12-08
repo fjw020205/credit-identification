@@ -1,0 +1,12 @@
+{
+  "dependencies": [
+    "deepagents>=0.6.12",
+    "langchain-openai>=1.3.4",
+    "langgraph-cli[inmem]>=0.4.30",
+    "python-dotenv>=1.2.2"
+  ],
+  "graphs": {
+    "credit": "./agent.py:agent"
+  },
+  "env": ".env"
+}

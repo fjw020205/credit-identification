@@ -1,0 +1,127 @@
+"""任务处理流水线：解析 PDF → 扫描页 OCR → 落 pages 表 → 状态机流转。
+
+后台执行，任何失败都落 `failed` + 错误码，不向调用方抛异常。
+"""
+
+import logging
+from pathlib import Path
+
+from . import db, jobs
+from .config import Settings
+from .embeddings import Embedder, get_embedder
+from .errors import ApiError
+from .extract import extract_and_store
+from .indexing import index_job
+from .llm import DeepSeekClient, LLMClient
+from .ocr import OCRProvider, get_provider
+from .pages import StoredPage, replace_pages
+from .pdf import extract_pages, needs_ocr
+from .reports import save_usage
+from .retention import cleanup_expired
+from .samples import maybe_save_sample
+
+logger = logging.getLogger(__name__)
+
+
+def process_job(
+    job_id: str,
+    cfg: Settings,
+    provider: OCRProvider | None = None,
+    llm_client: LLMClient | None = None,
+    embedder: Embedder | None = None,
+) -> None:
+    with db.connect(cfg.resolved_db_path) as conn:
+        job = jobs.get_job(conn, job_id)
+        if job is None or job["status"] != "queued":
+            return
+
+        jobs.transition(conn, job_id, "processing", progress=10)
+        conn.commit()
+
+        try:
+            pages = extract_pages(Path(job["stored_path"] or ""))
+            low_pages = [p.page for p in pages if needs_ocr(p, cfg.ocr_min_chars)]
+            ocr_texts: dict[int, str] = {}
+            if low_pages:
+                ocr = provider or get_provider(cfg)
+                ocr_texts = ocr.ocr_pages(Path(job["stored_path"] or ""), low_pages)
+
+            stored = [
+                StoredPage(
+                    page=p.page,
+                    text=ocr_texts.get(p.page, p.text),
+                    source="ocr" if p.page in ocr_texts else "text",
+                    bbox=p.bbox,
+                )
+                for p in pages
+            ]
+            replace_pages(conn, job_id, stored)
+            # 先提交再调模型：否则长耗时调用期间一直持有写锁，状态查询会 database is locked
+            conn.commit()
+
+            embedder = embedder or get_embedder(cfg)
+            index_job(conn, job_id, stored, cfg, embedder)
+
+            client = llm_client
+            if client is None and cfg.deepseek_api_key is not None:
+                client = DeepSeekClient(
+                    cfg.deepseek_api_key.get_secret_value(),
+                    cfg.deepseek_base_url,
+                    cfg.model,
+                )
+            if client is not None:
+                try:
+                    _report, fields, warnings = extract_and_store(
+                        conn, job_id, stored, client
+                    )
+                    try:
+                        maybe_save_sample(
+                            conn, job_id, stored, fields, warnings, cfg, embedder
+                        )
+                    except Exception:
+                        logger.exception("保存提取样本失败 job=%s", job_id)
+                finally:
+                    _record_usage(conn, job_id, client)
+            else:
+                logger.info("任务 %s 未配置模型密钥，只做解析，不做字段抽取", job_id)
+
+            jobs.transition(conn, job_id, "succeeded", progress=100)
+            conn.commit()
+            logger.info(
+                "任务完成 job=%s 页数=%d OCR页=%d", job_id, len(stored), len(ocr_texts)
+            )
+        except ApiError as exc:
+            _fail(conn, job_id, exc.code, exc.message)
+        except Exception:
+            logger.exception("任务处理异常 job=%s", job_id)
+            _fail(conn, job_id, "FILE_CORRUPT", "PDF 处理失败")
+
+        _cleanup(conn, cfg)
+
+
+def _record_usage(conn, job_id: str, client: LLMClient) -> None:
+    usage = getattr(client, "last_usage", None)
+    if not usage:
+        return
+    try:
+        save_usage(conn, job_id, usage)
+        conn.commit()
+    except Exception:
+        logger.exception("记录模型 usage 失败 job=%s", job_id)
+
+
+def _cleanup(conn, cfg: Settings) -> None:
+    try:
+        stats = cleanup_expired(conn, cfg)
+        if stats["pdf_deleted"] or stats["jobs_deleted"]:
+            logger.info("留存清理：%s", stats)
+    except Exception:
+        logger.exception("留存清理失败")
+
+
+def _fail(conn, job_id: str, code: str, message: str) -> None:
+    logger.warning("任务失败 job=%s code=%s message=%s", job_id, code, message)
+    jobs.transition(
+        conn, job_id, "failed", error_code=code, error_message=message
+    )
+    conn.commit()
