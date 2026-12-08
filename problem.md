@@ -4,6 +4,13 @@
 
 ## 2026-12-08 中台 recognition-api
 
+### P27 前端 hydration 失败：浏览器自动翻译改写 DOM
+- 现象：`localhost:3000` 报 `Hydration failed because the server rendered text didn't match the client`，差异是服务端中文“欢迎来到独立聊天室”与客户端英文 `Welcome to Standalone Chat`，且 `<h1>` 上多出 `_msttexthash` / `_msthash` 属性。
+- 原因：Edge 的自动翻译在 hydration 前改写了 SSR HTML（加 `_msthash`、替换文本），React 比对失败；`_msthash` 是微软翻译的标记。
+- 处理：在 `deep-agents-ui/src/app/layout.tsx` 的 `<html>` 加 `translate="no"`，并在 `<head>` 加 `<meta name="google" content="notranslate" />`；刷新后不再触发。
+- 预防：本地开发页统一禁止自动翻译；遇到 `_msthash` 先怀疑浏览器翻译/扩展，再怀疑代码。
+- 版本节点：未提交（`deep-agents-ui` 为独立 git 仓库，本地补丁）。
+
 ### P26 LangGraph 未热加载 agent.py，UI 回答“未找到任务文件”
 - 现象：Deep Agents UI 能收发消息，但 Agent 回复“无法完成抽取（未找到任务文件）”，不调用任何中台工具。
 - 原因：2024 端口的 `langgraph dev` 是 10:43 启动的旧进程，早于卡 7 对 `agent.py` 的修改；该服务不热加载图定义。
