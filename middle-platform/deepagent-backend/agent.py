@@ -9,6 +9,8 @@ from deepagents import create_deep_agent
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
+from pii import mask_pii
+
 BASE_URL = os.getenv("RECOGNITION_API_BASE", "http://127.0.0.1:8021").rstrip("/")
 USER_ID = os.getenv("RECOGNITION_USER_ID", "deepagent")
 API_KEY = os.getenv("RECOGNITION_API_KEY", "")
@@ -52,7 +54,8 @@ def _request(method: str, path: str, **kwargs):
 
 
 def _dump(data) -> str:
-    return json.dumps(data, ensure_ascii=False)
+    # 工具输出统一打码，避免完整证件号/手机号/卡号进入模型与聊天记录
+    return json.dumps(mask_pii(data), ensure_ascii=False)
 
 
 @tool
@@ -171,6 +174,7 @@ TOOL_GUIDANCE = """
 - 表格列多时按业务分组：核心字段 → 信贷账户 → 查询记录 → 担保/被追偿 → 公共信息 → 术语；金额保留千分位，`null` 显示为“—”。
 - 条数以工具返回为准，不要自己数或改写；回答前核对各数组长度。
 - 回答简洁，先给结论，再列页码或不确定项。
+- 聊天中证件号、手机号、卡号均已打码；不要尝试还原完整值，需要完整值请引导用户到结果页查看。
 """
 
 SYSTEM_PROMPT = "\n\n".join(

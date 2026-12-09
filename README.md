@@ -88,6 +88,20 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - `GET /v1/reports/{job_id}/export.pdf`：导出 PDF（核心字段 + 页码 + 状态 + 风险解读 + 免责声明）。
 - `GET /v1/reports/{job_id}`：响应新增 `risk: {points, disclaimer, generated_at}`。
 
+## 管理端复核台（第 5 轮）
+
+- 入口：`http://127.0.0.1:1619/admin/creditRecognition/review`，侧边栏“征信复核”。
+- 菜单与权限节点：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_menu.php`（幂等）。
+- 表字段：`review_status`、`review_note`、`reviewed_by`、`reviewed_at`，由 `scripts\install_tables.php` 幂等补齐。
+- 功能：按任务/复核状态筛选，查看 10 个核心字段、页码、风险解读，填写备注并标记已复核/退回。
+- 普通管理员需在角色权限里勾选“征信复核”菜单及 3 个接口节点。
+
+## 聊天 PII 打码（第 5 轮）
+
+- `middle-platform/deepagent-backend/pii.py`：证件号保留前 6 后 4，手机号保留前 3 后 4，16–19 位卡号保留前 4 后 4。
+- Agent 所有工具输出经 `_dump()` 统一打码；金额、日期、页码不处理。
+- 测试：`cd middle-platform\deepagent-backend; .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_pii.py" -v`。
+
 ## 怎么测
 
 1. 打开 `http://127.0.0.1:8011/`、`http://127.0.0.1:1619/admin/`、`http://127.0.0.1:8080/`，均应返回 200。

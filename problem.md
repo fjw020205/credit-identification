@@ -4,6 +4,20 @@
 
 ## 2026-12-09 第 4 轮开工前已知问题
 
+### P45 菜单脚本写入生成列报 3105
+- 现象：`install_menu.php` 插入菜单时报 `The value specified for generated column 'menu_key_unique' ... is not allowed`。
+- 原因：`eb_system_menus.menu_key_unique` 是数据库生成列，不能显式赋值。
+- 处理：插入与更新时排除 `menu_key_unique`，由数据库自动生成。
+- 预防：写菜单迁移前先 `SHOW COLUMNS`，过滤 `Extra` 含 `GENERATED` 的列。
+- 版本节点：v0.2.6。
+
+### P44 复核列表报 Model clone 异常
+- 现象：`GET /adminapi/credit/review/jobs` 返回 400，日志指向 `think-orm/Model.php:881`，`Class "think\InvalidArgumentException" not found`。
+- 原因：DAO 对 `$this->getDb()` 返回的 Model 实例做 `clone` 统计总数，ThinkORM 明确禁止 clone Model。
+- 处理：改用 `Db::name('credit_recognition_job')` 查询构造器，条件和 clone 都落在 Query 上。
+- 预防：DAO 分页统计统一用 Query，禁止 clone Model。
+- 版本节点：v0.2.6。
+
 ### P42 报告不可删除、失败文件不可重试
 - 现象：用户无法主动删除报告；同一失败文件再次上传仍返回原失败任务。
 - 原因：中台没有 `DELETE /v1/reports/{job_id}`；`find_by_hash` 不区分任务状态。
@@ -25,12 +39,12 @@
 - 预防：重启中台后检查 `data/index`，缺失即回填；生产环境把索引目录放到独立持久卷。
 - 版本节点：v0.2.5。
 
-### P40 聊天 PII 与真实报告 OCR 授权未解决
-- 现象：Agent 对话可能展示完整证件号/手机号；真实报告送百度 OCR 尚未授权。
-- 原因：历史遗留，未排进第 4 轮。
-- 处理：上线前必须做；当前只用合成/公开样本。
-- 预防：上线检查单里列为阻断项，未完成不得接真实用户。
-- 版本节点：待定。
+### P40 聊天 PII 已解决，真实报告 OCR 授权未解决
+- 现象：Agent 对话曾展示完整证件号/手机号；真实报告送百度 OCR 尚未授权。
+- 原因：历史遗留。
+- 处理：聊天 PII 已在 v0.2.6 解决（工具输出统一打码证件号/手机号/卡号，6 条单测）；真实报告 OCR 仍需明确授权，当前只用合成/公开样本。
+- 预防：上线检查单里保留 OCR 授权为阻断项，未完成不得接真实用户。
+- 版本节点：PII v0.2.6；OCR 授权待定。
 
 ## 2026-12-08 壳接中台（第 3 轮）
 
