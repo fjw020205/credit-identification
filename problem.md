@@ -4,6 +4,27 @@
 
 ## 2026-12-09 第 7 轮：抽取分批
 
+### P54 启动脚本里的 NGINX 变量让 nginx 起不来
+- 现象：`tools\start-backend.bat` 提示 started，但 8011 不监听；`error.log` 报 `invalid socket number ... in NGINX environment variable`。
+- 原因：脚本 `set "NGINX=...nginx.exe"`，nginx 会把名为 `NGINX` 的环境变量当成继承套接字列表。
+- 处理：变量改名为 `NGINX_EXE`，启动参数同步替换。
+- 预防：启动脚本不要使用与程序保留变量同名的环境变量。
+- 版本节点：v0.2.9。
+
+### P53 本地后端进程随旧任务一起退出
+- 现象：停掉 8021 旧进程后，8011（nginx + php-cgi）也消失，浏览器全链路复测所有接口 network error。
+- 原因：8011 与旧任务由同一后台会话启动，进程树被一并清理；直接 `Start-Process` 起的子进程会在命令结束时被回收。
+- 处理：用后台任务方式重新启动 4 个 php-cgi（9000–9003）与 nginx（8011），`/api/basic_config` 恢复 200。
+- 预防：重启中台前先确认壳后端独立运行；长时间联调时壳后端用独立后台任务，不挂在临时命令下。
+- 版本节点：v0.2.9。
+
+### P52 代码已改但 8021 仍跑旧逻辑
+- 现象：全新上传只调用一次模型（usage 16,494/7,269），结果术语 17、`overdue_amount=54625`，与分批后的预期不符。
+- 原因：8021 的 uvicorn 进程在改动前启动，未加 `--reload`，Python 模块仍是旧代码。
+- 处理：停止旧进程，用 `middle-platform\recognition-api\.venv\Scripts\python.exe -m uvicorn app.main:app` 重启，复测 6 批、`overdue_amount=106084`。
+- 预防：改完中台代码必须重启 8021 再验收；真实上传复测要核对 usage 是否出现多批调用。
+- 版本节点：v0.2.9。
+
 ### P51 单次抽取 completion 撞 8192
 - 现象：加完担保分类规则后，真实任务出现 `finish_reason=length`，随后 `模型输出不是合法 JSON`。
 - 原因：单次调用 completion 约 7,846，接近 8,192 上限，规则一多就截断。

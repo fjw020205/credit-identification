@@ -136,6 +136,7 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 1. MySQL `sql_mode` 被改回严格模式 → 建表报 `Invalid default value for 'add_time'`。
 2. Redis 没启动 → 页面显示“缓存服务不可用，请稍后重试”和“重新连接”，接口返回 503。
 3. 前端目录是 `frontend/admin`、`frontend/uni-app`，不是 `admin` / `view`。
+4. 改了中台代码没重启 8021 → 仍按旧逻辑抽取（表现为只调用一次模型、结果与分批预期不符）。
 4. `backend/.env` 被覆盖或数据库密码变更 → 登录与接口 500。
 5. 端口 8011 / 1619 / 8080 / 3000 / 2024 被占用 → 启动失败；5173–5175 在本机会报 `EACCES`，直接用 8080。
 6. 中台 UI 用 `127.0.0.1` 访问可能触发 Next dev 跨域拦截；优先用 `http://localhost:3000`。

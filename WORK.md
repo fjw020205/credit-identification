@@ -136,6 +136,7 @@
 - 合并去重按业务键与字段别名处理，真实任务结果 15 / 2 / 4 / 10 / 12 / 4 / 18，`warnings=[]`。
 - 声明按全页关键词扫描，页码修正为 2/6/9/13；板块标题支持中文序号，去掉“本人声明/异议标注”误判。
 - 验收：`pytest -q` 95 passed；`reprocess_job.py` 落库与向量单元重建成功；记录见 S98–S102。
+- 全链路复测：新 PDF 上传（6 批、usage 50,399/9,008）、壳接口、H5 真实登录均通过，结果 15/2/4/10/12/4/18；文字版样本 OCR 页=0。
 - 规格：`docs/第7轮规格.md`。
 
 ## 第 6 轮状态（2026-12-09，已完成）
@@ -174,7 +175,7 @@
 - H5：`crmeb-v8\frontend\uni-app` 下执行 `npm run dev:h5 -- --port 8080`（5173–5175 被系统拒绝绑定，改用 8080）
 - 依赖安装：后端用 `tools/php.cmd tools/composer.phar install`；前端用 `npm install`
 - 内置 MCP 工具缓存为空时（`eb_ai_mcp_server.server_key='builtin'` 的 `tools` 为 NULL），禁止在 Web 请求里触发同步，否则自调用 8011 回环 15–30 秒；用 `tools/php.cmd` 跑独立 CLI 脚本调用 `McpServerServices::syncTools(1)` 写入缓存。
-- 识别服务（中台）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`（当前已启动，`/health` 200）
+- 识别服务（中台）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`（改完代码必须重启才会生效，`/health` 200）
 - 队列 / 定时 / 长连接：本轮不启动，仅记录命令
 
 ## 怎么测
