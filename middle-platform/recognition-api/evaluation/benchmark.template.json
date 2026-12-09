@@ -1,0 +1,26 @@
+{
+  "name": "real-report-baseline",
+  "reports": [
+    {
+      "id": "masked-real-report",
+      "file": "data/reports/masked-report.pdf",
+      "notes": "脱敏后的真实报告；按实际版式填期望值",
+      "expected_pages": 3,
+      "expected_mode": "rag",
+      "expected_fields": {
+        "name": null,
+        "id_number": null,
+        "report_id": null
+      },
+      "expected_counts": {
+        "credit_details": 4,
+        "recovery_records": 0,
+        "guarantee_records": 0,
+        "public_records": 0,
+        "query_records": 4,
+        "declarations": 0,
+        "glossary": 0
+      }
+    }
+  ]
+}

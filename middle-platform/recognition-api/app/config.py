@@ -60,6 +60,9 @@ class Settings(BaseSettings):
 
     data_dir: Path = DEFAULT_DATA_DIR
     db_path: Path | None = None
+    # 运行日志落盘与轮转：单文件上限与保留份数
+    log_max_bytes: int = Field(default=5 * 1024 * 1024, ge=64 * 1024)
+    log_backup_count: int = Field(default=5, ge=1, le=50)
 
     @field_validator("model")
     @classmethod
@@ -89,10 +92,15 @@ class Settings(BaseSettings):
     def index_dir(self) -> Path:
         return self.data_dir / "index"
 
+    @property
+    def log_dir(self) -> Path:
+        return self.data_dir / "logs"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.index_dir.mkdir(parents=True, exist_ok=True)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

@@ -4,6 +4,27 @@
 
 ## 2026-12-09 第 9 轮：真实报告脱敏验证
 
+### P62 巡检脚本把 Redis ping 的 true 当成失败
+- 现象：`ops-check.ps1` 的 Redis 项始终 FAIL，实际输出是 `1`。
+- 原因：phpredis 6 的 `ping()` 返回 bool true，直接 `echo` 输出 `1`；巡检脚本按 `PONG` 字符串比较。
+- 处理：`tools/redis_ping.php` 统一把 true/PONG/+PONG 归一化输出 `PONG`。
+- 预防：巡检探针只输出固定机器可读值（如 `PONG`/`ok`），不在巡检侧兼容多种返回形态。
+- 版本节点：v0.3.4。
+
+### P61 PowerShell 5.1 读 UTF-8 无 BOM 脚本报语法错误
+- 现象：首版 `ops-check.ps1` 含中文注释与提示，执行报 `Unexpected token ')'` 和乱码。
+- 原因：Windows PowerShell 5.1 按系统 ANSI（GBK）读取无 BOM 的 UTF-8 脚本，多字节中文被截断，引号配对失败。
+- 处理：`tools` 下计划任务脚本统一改为纯 ASCII（注释与输出英文）。
+- 预防：交付前用 `powershell -NoProfile -File` 实跑一次；需要中文时保存为 UTF-8 with BOM 或改用 pwsh 7。
+- 版本节点：v0.3.4。
+
+### P60 手写 Redis 写验证码持续 NOAUTH
+- 现象：H5 复测准备脚本直接 `new Redis()` 写 `code_13000000000`，读取 `.env` 密码为空，连续 NOAUTH。
+- 原因：`.env` 是 `[REDIS]` 分段加大写键，自写解析器与 ThinkPHP `env()` 规则不一致；缓存键还有 tag/前缀，不能手拼。
+- 处理：改为引导框架调用 `CacheService::set/get` 写验证码，写入后立即回读校验。
+- 预防：涉及框架缓存一律走框架 API；运维脚本写完必须回读验证，不直接操作 Redis 键。
+- 版本节点：v0.3.4。
+
 ### P59 扫描件 OCR 后表格被拆散，抽取结果为空
 - 现象：脱敏扫描件 3 页全部走百度 OCR（`accurate_basic`），识别 1,625 字，但抽取全为 0、字段全 missing。
 - 原因：基础版接口不返回坐标，表格单元格被拆成一行一个值；模型无法还原行列关系。

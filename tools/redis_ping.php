@@ -10,4 +10,6 @@ $r->connect($host, $port, 2);
 if ($password !== '') {
     $r->auth($password);
 }
-echo $r->ping(), PHP_EOL;
+$pong = $r->ping();
+echo ($pong === true || $pong === 'PONG' || $pong === '+PONG') ? 'PONG' : (string)$pong, PHP_EOL;
+$r->close();

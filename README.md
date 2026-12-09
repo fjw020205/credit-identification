@@ -131,6 +131,14 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
    `python tools/mask_credit_report.py --input 原报告.pdf --output 脱敏.pdf`
    要求输出 `leaked_values 0`、`leftover_name_lines 0`；原报告不得送百度 OCR。
 
+## 运维：备份、巡检、日志（第 9 轮）
+
+- 数据库备份：`tools\backup-recognition.ps1`，计划任务 `CreditRecognitionBackup` 每日 03:00，保留 7 份在 `middle-platform\data\backups`；恢复演练 `scripts\backup_db.py --restore-check-only`。
+- 健康巡检：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops-check.ps1`，检查 8021 `/health`、8011 `/health.php`、H5 8080、管理端 1619、Redis `PING`、备份任务结果；日志 `middle-platform\data\ops\ops-<日期>.log`。
+- 告警：巡检失败退出码 1，并追加 `middle-platform\data\ops\alerts.log`；设置环境变量 `OPS_ALERT_WEBHOOK` 后同时 POST `{"text": "..."}`。
+- 日志轮转：中台 `middle-platform\data\logs\recognition.log` 进程内轮转（5MB × 5）；壳日志超过 7 天由 `tools\rotate-logs.ps1` 压缩到 `runtime\log\archive\yyyyMM`，归档 30 天、巡检日志 14 天。
+- 计划任务：`CreditRecognitionOpsCheck` 每 15 分钟、`CreditRecognitionLogRotate` 每日 03:30。
+
 ## 默认账号与数据
 
 - 管理员：`admin`（本地默认密码见 `WORK.md`）；普通复核员：`reviewer`（角色「征信复核员」，仅征信复核菜单；本地测试账号，密码临时设置，上线前删除或改密）。

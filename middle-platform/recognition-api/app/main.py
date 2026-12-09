@@ -35,7 +35,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        setup_logging()
+        setup_logging(
+            log_file=cfg.log_dir / "recognition.log",
+            max_bytes=cfg.log_max_bytes,
+            backup_count=cfg.log_backup_count,
+        )
         cfg.ensure_dirs()
         init_db(cfg.resolved_db_path)
         try:

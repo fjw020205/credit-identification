@@ -132,6 +132,12 @@
 | 23 | 普通管理员复核权限未配置 | P2 | 否 | 已完成（v0.3.0，征信复核员角色 + reviewer 账号） |
 | 24 | 真实版式标题识别：机构查询记录明细、说明页 | P2 | 否 | 已完成（v0.3.2） |
 | 25 | OCR 表格/行重建（扫描件抽取为空） | P1 | 否 | 已完成（v0.3.3，accurate 坐标 + 行合并） |
+| 26 | 数据库无自动备份与恢复演练 | P0 | 是 | 已完成（v0.3.4，每日 03:00 + 保留 7 份 + 恢复校验） |
+| 27 | 权限脚本不能重复安装 | P2 | 否 | 已完成（v0.3.4，菜单/节点/角色幂等） |
+| 28 | 无 chunks 旧任务残留 | P3 | 否 | 已完成（v0.3.4，归档后删除 8 个） |
+| 29 | 无真实报告基准集与评测脚本 | P2 | 否 | 已完成（v0.3.4，模板 + run_benchmark.py） |
+| 30 | 无监控/告警/日志轮转 | P1 | 是 | 已完成（v0.3.4，巡检 + 告警 + 轮转） |
+| 31 | H5/管理端未用脱敏真实报告复测 | P1 | 否 | 已完成（v0.3.4，明细 4/查询 4，字段脱敏） |
 
 ## 第 9 轮状态（2026-12-09，已完成验证）
 
@@ -142,6 +148,11 @@
 - 发现两处真实版式问题（#24）：第 2 页“机构查询记录明细”未识别；第 3 页“说 明”并入查询记录。已修规则并复测：第 3 页归入“术语与说明”，抽取仍为 4 条明细、4 条查询，字段状态不变。
 - 脱敏扫描件（纯图片 PDF）已送百度 OCR：改用高精度含位置版（accurate）后，3 页全部 OCR，识别 1,687 字；按坐标把表格行合并（第 2 页 15 行、15 处分隔），抽取结果 4 条明细、4 条查询，字段状态与文字版一致；无证件号/手机号残留。OCR 表格重建（#25）已完成。
 - 真实报告任务跑完即删，uploads/index 清零；报告原文不写入仓库。
+- 上线前六项收口：备份/恢复演练、权限脚本幂等、无 chunks 旧任务清理、基准模板与评测、H5/管理端真实报告复测、监控/告警/日志轮转，全部完成（v0.3.4，记录 S118–S123）。
+- 备份：`scripts/backup_db.py`（默认保留 7 份）+ 计划任务 `CreditRecognitionBackup` 每日 03:00；恢复校验 `--restore-check-only`。
+- 监控：`tools/ops-check.ps1` 每 15 分钟检查 8021/8011/8080/1619/Redis/备份任务；失败写 `middle-platform\data\ops\alerts.log`，可选 `OPS_ALERT_WEBHOOK`。
+- 日志：中台 `middle-platform\data\logs\recognition.log`（5MB × 5 进程内轮转）；壳日志由 `tools/rotate-logs.ps1` 每日 03:30 压缩归档（7 天转存，30 天清理）。
+- 复测：H5 明细 4/查询 4、姓名与证件号显示 `—`；管理端复核详情信贷账户 4/查询记录 4；任务已删、uid1 余额 0。
 
 ## 第 8 轮状态（2026-12-09，已完成）
 
@@ -201,6 +212,9 @@
 - 依赖安装：后端用 `tools/php.cmd tools/composer.phar install`；前端用 `npm install`
 - 内置 MCP 工具缓存为空时（`eb_ai_mcp_server.server_key='builtin'` 的 `tools` 为 NULL），禁止在 Web 请求里触发同步，否则自调用 8011 回环 15–30 秒；用 `tools/php.cmd` 跑独立 CLI 脚本调用 `McpServerServices::syncTools(1)` 写入缓存。
 - 识别服务（中台）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`（改完代码必须重启才会生效，`/health` 200）
+- 运维巡检：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops-check.ps1`（6 项，失败退出码 1）；日志 `middle-platform\data\ops\ops-<日期>.log`，告警 `alerts.log`。
+- 日志轮转：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\rotate-logs.ps1`；计划任务 `CreditRecognitionLogRotate` 每日 03:30。
+- 数据库备份：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\backup-recognition.ps1`；计划任务 `CreditRecognitionBackup` 每日 03:00。
 - 队列 / 定时 / 长连接：本轮不启动，仅记录命令
 
 ## 怎么测
