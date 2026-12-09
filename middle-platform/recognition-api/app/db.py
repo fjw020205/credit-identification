@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS pages (
     PRIMARY KEY (job_id, page)
 );
 
+CREATE TABLE IF NOT EXISTS ocr_lines (
+    job_id     TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    page       INTEGER NOT NULL,
+    line_no    INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    confidence REAL,
+    left       REAL,
+    top        REAL,
+    width      REAL,
+    height     REAL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, page, line_no)
+);
+CREATE INDEX IF NOT EXISTS idx_ocr_lines_job ON ocr_lines(job_id);
+
 CREATE TABLE IF NOT EXISTS chunks (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id       TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

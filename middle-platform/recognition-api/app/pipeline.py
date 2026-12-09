@@ -14,8 +14,8 @@ from .errors import ApiError
 from .extract import extract_and_store
 from .indexing import index_job
 from .llm import DeepSeekClient, LLMClient
-from .ocr import OCRProvider, get_provider
-from .pages import StoredPage, replace_pages
+from .ocr import OCRProvider, get_provider, ocr_detailed
+from .pages import StoredOCRLine, StoredPage, replace_ocr_lines, replace_pages
 from .pdf import extract_pages, needs_ocr
 from .reports import save_report, save_usage
 from .retention import cleanup_expired
@@ -52,9 +52,29 @@ def process_job(
                 cfg.sla_seconds_scanned if low_pages else cfg.sla_seconds_electronic
             )
             ocr_texts: dict[int, str] = {}
+            ocr_lines: list[StoredOCRLine] = []
             if low_pages:
                 ocr = provider or get_provider(cfg)
-                ocr_texts = ocr.ocr_pages(Path(job["stored_path"] or ""), low_pages)
+                ocr_pages = ocr_detailed(
+                    ocr, Path(job["stored_path"] or ""), low_pages
+                )
+                ocr_texts = {
+                    number: page.text for number, page in ocr_pages.items()
+                }
+                ocr_lines = [
+                    StoredOCRLine(
+                        page=line.page,
+                        line_no=line.line_no,
+                        text=line.text,
+                        confidence=line.confidence,
+                        left=line.left,
+                        top=line.top,
+                        width=line.width,
+                        height=line.height,
+                    )
+                    for page in ocr_pages.values()
+                    for line in page.lines
+                ]
                 _ensure_within_deadline(started, sla_seconds)
                 jobs.set_progress(conn, job_id, 50)
                 conn.commit()
@@ -69,6 +89,7 @@ def process_job(
                 for p in pages
             ]
             replace_pages(conn, job_id, stored)
+            replace_ocr_lines(conn, job_id, ocr_lines)
             jobs.set_progress(conn, job_id, 60)
             # 先提交再调模型：否则长耗时调用期间一直持有写锁，状态查询会 database is locked
             conn.commit()

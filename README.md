@@ -63,7 +63,7 @@ cd middle-platform\recognition-api
 .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json
 ```
 
-- 接口：`/health`、`/v1/jobs`、`/v1/reports/{job_id}`、`/v1/search`、`/v1/search/samples`。
+- 接口：`/health`、`/v1/jobs`、`/v1/reports/{job_id}`、`/v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`/v1/search`、`/v1/search/samples`。
 - 检索：页内约 300 字子块入 FAISS/BGE 向量库，命中后同时返回整页 `parent_text`；向量不可用自动降级 BM25。
 - 向量模型必须预先下载到本地目录（当前 `middle-platform/data/models/bge-small-zh-v1.5`），路径写进 `.env` 的 `EMBEDDING_MODEL`；**请求期不联网下载**，模型没落盘就只用 BM25。
 - 密钥（DeepSeek、百度 OCR）只放 `recognition-api/.env`，不写进文档、不进日志。
@@ -120,6 +120,13 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - `middle-platform/deepagent-backend/pii.py`：证件号保留前 6 后 4，手机号保留前 3 后 4，16–19 位卡号保留前 4 后 4。
 - Agent 所有工具输出经 `_dump()` 统一打码；金额、日期、页码不处理。
 - 测试：`cd middle-platform\deepagent-backend; .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_pii.py" -v`。
+- 全量测试（包括提示词预算守卫）：先 `pip install pytest`，再 `.\.venv\Scripts\python.exe -m pytest tests -q`。
+
+## 提示词预算与 OCR 行置信度（第 10 轮）
+
+- 问答 Agent 只加载 `prompts/agent_chat_system_prompt.md`（721 字符）；抽取长提示词仅供 recognition-api，单轮输入从 7568 降到 1236 tokens。
+- Deep Agents 内置文件/子 Agent 工具已用 `HarnessProfile` 排除，6 个业务工具全部保留；改提示词后要重启 2024。
+- 扫描页逐行文本与置信度写入 `ocr_lines` 表；`GET /v1/reports/{job_id}/blocks` 返回 `ocr_line_count` 与 `ocr_lines`（页码/行号/文本/置信度/坐标，文本已打码）。
 
 ## 怎么测
 

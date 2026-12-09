@@ -12,6 +12,7 @@
 import base64
 import logging
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -34,10 +35,119 @@ _MAX_PDF_BASE64_BYTES = 10 * 1024 * 1024
 _BAIDU_TOKEN_ERRORS = {"110", "111"}
 
 
+@dataclass(frozen=True)
+class OCRLine:
+    """一行 OCR 结果：文本 + 置信度 + 可选坐标。"""
+
+    page: int
+    line_no: int
+    text: str
+    confidence: float | None = None
+    left: float | None = None
+    top: float | None = None
+    width: float | None = None
+    height: float | None = None
+
+
+@dataclass(frozen=True)
+class OCRPageResult:
+    """单页 OCR 结果：排版后的整页文本 + 逐行明细。"""
+
+    text: str
+    lines: list[OCRLine] = field(default_factory=list)
+
+
 class OCRProvider(Protocol):
     name: str
 
     def ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]: ...
+
+
+def _as_float(value) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _baidu_lines(blocks: list[dict], page: int) -> list[OCRLine]:
+    """把百度 words_result 转成逐行明细；置信度取 probability.average。"""
+    lines: list[OCRLine] = []
+    for block in blocks:
+        text = str(block.get("words") or "").strip()
+        if not text:
+            continue
+        probability = block.get("probability") or {}
+        location = block.get("location") or {}
+        lines.append(
+            OCRLine(
+                page=page,
+                line_no=len(lines) + 1,
+                text=text,
+                confidence=_as_float(probability.get("average")),
+                left=_as_float(location.get("left")),
+                top=_as_float(location.get("top")),
+                width=_as_float(location.get("width")),
+                height=_as_float(location.get("height")),
+            )
+        )
+    return lines
+
+
+def _box_bounds(box) -> tuple[float | None, float | None, float | None, float | None]:
+    """RapidOCR 的四点多边形转成 left/top/width/height。"""
+    try:
+        points = [(float(point[0]), float(point[1])) for point in box]
+    except (TypeError, ValueError, IndexError):
+        return None, None, None, None
+    if not points:
+        return None, None, None, None
+    left = min(point[0] for point in points)
+    top = min(point[1] for point in points)
+    right = max(point[0] for point in points)
+    bottom = max(point[1] for point in points)
+    return left, top, right - left, bottom - top
+
+
+def _local_lines(items: list, page: int) -> list[OCRLine]:
+    """把 RapidOCR 的 [box, text, score] 转成逐行明细。"""
+    lines: list[OCRLine] = []
+    for item in items or []:
+        try:
+            text = str(item[1]).strip()
+        except (TypeError, IndexError):
+            continue
+        if not text:
+            continue
+        box = item[0] if len(item) > 0 else None
+        score = item[2] if len(item) > 2 else None
+        left, top, width, height = _box_bounds(box)
+        lines.append(
+            OCRLine(
+                page=page,
+                line_no=len(lines) + 1,
+                text=text,
+                confidence=_as_float(score),
+                left=left,
+                top=top,
+                width=width,
+                height=height,
+            )
+        )
+    return lines
+
+
+def ocr_detailed(
+    provider: OCRProvider, pdf_path: Path, page_numbers: list[int]
+) -> dict[int, OCRPageResult]:
+    """优先取逐行明细；旧 provider 只实现 ocr_pages 时降级为无置信度明细。"""
+    detailed = getattr(provider, "ocr_pages_detailed", None)
+    if callable(detailed):
+        return detailed(pdf_path, page_numbers)
+    return {
+        number: OCRPageResult(text=text)
+        for number, text in provider.ocr_pages(pdf_path, page_numbers).items()
+    }
 
 
 def _layout_text(blocks: list[dict]) -> str:
@@ -122,15 +232,24 @@ class BaiduOCRProvider:
         self._token_expires_at = 0.0
 
     def ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]:
+        pages = self.ocr_pages_detailed(pdf_path, page_numbers)
+        return {number: page.text for number, page in pages.items()}
+
+    def ocr_pages_detailed(
+        self, pdf_path: Path, page_numbers: list[int]
+    ) -> dict[int, OCRPageResult]:
         if not self._api_key or not self._secret_key:
             raise ApiError("OCR_FAILED", "未配置百度 OCR 密钥，无法识别扫描页")
         images = _render_pages(pdf_path, page_numbers)
-        result: dict[int, str] = {}
+        result: dict[int, OCRPageResult] = {}
         for number, image in images.items():
-            text = self._ocr_image(image)
+            blocks = self._image_blocks(image)
+            text = _layout_text(blocks).strip()
             if not text:
                 raise ApiError("OCR_FAILED", f"第 {number} 页 OCR 无结果")
-            result[number] = text
+            result[number] = OCRPageResult(
+                text=text, lines=_baidu_lines(blocks, number)
+            )
         return result
 
     def ocr_pdf_json(
@@ -224,7 +343,7 @@ class BaiduOCRProvider:
         self._token_expires_at = time.time() + int(data.get("expires_in", 2592000)) - 60
         return token
 
-    def _ocr_image(self, image: bytes) -> str:
+    def _image_blocks(self, image: bytes) -> list[dict]:
         payload = {
             "image": base64.b64encode(image).decode("ascii"),
             "detect_direction": "true",
@@ -254,8 +373,7 @@ class BaiduOCRProvider:
                     continue
                 raise ApiError("OCR_FAILED", f"百度 OCR 返回错误 {error_code}")
 
-            words = data.get("words_result") or []
-            return _layout_text(words).strip()
+            return data.get("words_result") or []
 
         raise ApiError("OCR_FAILED", "百度 OCR 请求失败或超时") from last_error
 
@@ -264,6 +382,12 @@ class LocalOCRProvider:
     name = "local"
 
     def ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]:
+        pages = self.ocr_pages_detailed(pdf_path, page_numbers)
+        return {number: page.text for number, page in pages.items()}
+
+    def ocr_pages_detailed(
+        self, pdf_path: Path, page_numbers: list[int]
+    ) -> dict[int, OCRPageResult]:
         try:
             from rapidocr_onnxruntime import RapidOCR
         except ImportError:
@@ -273,7 +397,7 @@ class LocalOCRProvider:
 
         import numpy as np
 
-        result: dict[int, str] = {}
+        result: dict[int, OCRPageResult] = {}
         try:
             engine = RapidOCR()
             with pymupdf.open(stream=pdf_path.read_bytes(), filetype="pdf") as doc:
@@ -282,11 +406,13 @@ class LocalOCRProvider:
                     image = np.frombuffer(
                         pixmap.samples, dtype=np.uint8
                     ).reshape(pixmap.height, pixmap.width, pixmap.n)
-                    lines, _ = engine(image)
-                    text = "\n".join(item[1] for item in (lines or [])).strip()
+                    items, _ = engine(image)
+                    text = "\n".join(item[1] for item in (items or [])).strip()
                     if not text:
                         raise ApiError("OCR_FAILED", f"第 {number} 页 OCR 无结果")
-                    result[number] = text
+                    result[number] = OCRPageResult(
+                        text=text, lines=_local_lines(items, number)
+                    )
         except ApiError:
             raise
         except Exception as exc:

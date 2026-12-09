@@ -2,6 +2,22 @@
 
 按时间倒序，最新的在最上面。每条含日期、现象、原因、处理、预防、版本节点。
 
+## 2026-12-09 第 10 轮质量线
+
+### P66 Deep Agent 单轮 prompt tokens 偏高（7568）
+- 现象：一句“只回复 OK”消耗 7568 input tokens，主要花在抽取长提示词和 Deep Agents 默认文件/子 Agent 工具上。
+- 原因：问答 Agent 加载了给抽取用的 9k 字符提示词，同时保留了 `ls/read_file/task` 等 8 个内置工具和默认通用子 Agent。
+- 处理：改用 721 字符问答专用提示词；用 `HarnessProfile(excluded_tools=..., general_purpose_subagent=enabled=False)` 只保留 6 个业务工具。单轮降到 1236 tokens。
+- 预防：加进测试用例——`tests/test_prompt_budget.py` 限制系统提示 ≤1200 字符并校验 6 个业务工具仍在。
+- 版本节点：v0.3.6。
+
+### P65 OCR 逐行置信度没有落库，复核时看不到哪一行不可靠
+- 现象：`pages` 只存整页文本，百度 `probability` 和 RapidOCR `score` 在排版后丢失。
+- 原因：OCR 适配层统一返回 `{页码: 文本}`，逐行明细没有进数据库，也没有查询入口。
+- 处理：新增 `OCRPageResult/OCRLine` 与 `ocr_lines` 表；百度取 `probability.average`、本地取 `score`，坐标一并保存；`/v1/reports/{id}/blocks` 增加 `ocr_lines` 字段（文本打码）。
+- 预防：加进测试用例——模拟百度响应、RapidOCR 输出与带置信度的 provider 各一条，覆盖落库、接口返回和旧 provider 降级。
+- 版本节点：v0.3.6。
+
 ## 2026-12-09 第 9 轮 A 线补丁
 
 ### P64 评估样本目录被 `.gitignore` 的 `data/` 吞掉

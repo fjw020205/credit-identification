@@ -5,7 +5,12 @@ import os
 from pathlib import Path
 
 import httpx
-from deepagents import create_deep_agent
+from deepagents import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
@@ -164,31 +169,27 @@ def search_validated_samples(query: str, top_k: int = 3) -> str:
     )
 
 
-TOOL_GUIDANCE = """
-## 工具使用规则
-- 用户给出任务 ID（j_ 开头）后，先查任务状态；未成功时不要编造结果。
-- 抽取结果必须带页码；值不确定时列出 `alternatives`，并明确“需人工复核”。
-- 样本检索结果只作参考，禁止覆盖当前报告字段。
-- search_report 的 text 是命中子块，parent_text 是同一页全文；需要上下文时读 parent_text。
-- 用户要“完整明细 / 全部账户 / 所有查询”时用 get_report_details；用 Markdown 表格展示，所有行都要列出，不得省略或用“等”代替。
-- 表格列多时按业务分组：核心字段 → 信贷账户 → 查询记录 → 担保/被追偿 → 公共信息 → 术语；金额保留千分位，`null` 显示为“—”。
-- 条数以工具返回为准，不要自己数或改写；回答前核对各数组长度。
-- 回答简洁，先给结论，再列页码或不确定项。
-- 聊天中证件号、手机号、卡号均已打码；不要尝试还原完整值，需要完整值请引导用户到结果页查看。
-"""
+# 问答 Agent 只做“查结果 + 组织回答”，不再加载抽取用的长提示词；
+# 抽取提示词仍留在同一目录，供 recognition-api 使用。
+SYSTEM_PROMPT = _read_prompt("agent_chat_system_prompt.md")
 
-SYSTEM_PROMPT = "\n\n".join(
-    part
-    for part in (
-        _read_prompt("credit_report_extract_system_prompt.md"),
-        _read_prompt("skill_credit_report_extract.md"),
-        TOOL_GUIDANCE,
-    )
-    if part
+# Deep Agents 默认附带文件系统与子 Agent 工具，问答场景用不到，且单轮约多耗 2300 tokens。
+# 只保留业务工具，去掉内置工具和默认通用子 Agent。
+_BUILTIN_TOOL_NAMES = frozenset(
+    {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "execute", "task"}
+)
+
+MODEL_NAME = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+register_harness_profile(
+    f"openai:{MODEL_NAME}",
+    HarnessProfile(
+        excluded_tools=_BUILTIN_TOOL_NAMES,
+        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+    ),
 )
 
 model = ChatOpenAI(
-    model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
+    model=MODEL_NAME,
     base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"),
     api_key=os.getenv("DEEPSEEK_API_KEY", "sk-placeholder"),
     temperature=0,

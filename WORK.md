@@ -29,15 +29,15 @@
 - 已打补丁：`next.config.ts` 增加 `allowedDevOrigins: ["127.0.0.1"]`，解决 127.0.0.1 访问时 JS chunk 被拦截、hydration 失败。
 - 依赖：前端 npm + npmmirror + `--legacy-peer-deps`；后端官方 PyPI；`colorama` 修复 Windows 日志。
 - DeepSeek：`.env` 已配置，模型 ID `deepseek-flash`（不用 `deepseek-v4-pro`）；端到端已验证返回 `OK`。
-- 成本观察：简单对话约 2750 prompt tokens / 2 completion tokens，Deep Agent 默认提示较长，省 token 列入第 2 轮。
+- 成本观察（2026-12-09 更新）：问答 Agent 单轮输入 **1236 prompt tokens**（压缩前 7568），系统提示 721 字符；压缩方式见第 10 轮状态。
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（77 条通过）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（105 条通过）。
   - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
-  - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
+  - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
-  - 解析（卡 3）：上传后后台逐页抽文本与坐标，文本少于 `OCR_MIN_CHARS`（默认 30）的页走百度 OCR（可切本地 RapidOCR）；结果写 `pages` 表；扫描页无密钥或 OCR 失败时任务 `failed` + `OCR_FAILED`。
+  - 解析（卡 3）：上传后后台逐页抽文本与坐标，文本少于 `OCR_MIN_CHARS`（默认 30）的页走百度 OCR（可切本地 RapidOCR）；结果写 `pages` 表；扫描页无密钥或 OCR 失败时任务 `failed` + `OCR_FAILED`。扫描页逐行 `text` + `confidence`（百度取 `probability.average`，本地取 RapidOCR score）另写 `ocr_lines` 表，`/v1/reports/{id}/blocks` 返回 `ocr_lines` 字段（文本同样打码，含页码/行号/坐标）。
   - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。Schema 2.2（2026-12-08）：`credit_details` 扩到 19 个键（含 `repayment_status_raw` 原文状态串）、新增 `recovery_records` / `guarantee_records` / `glossary`，明细全量输出；公开样本 15/2/4/12/17 条、0 警告、850 行（S59）。token 预算默认 40000。
   - 检索与样本（卡 6）：**页级父子块**——页内按约 300 字、块间 50 字重叠切子块写 `chunks`，父块直接用 `pages.text` 整页；BGE-M3 + FAISS 建索引，BM25 混合检索；`/v1/search` 返回命中子块 `text` 与同页 `parent_text`。抽取后把 JSON 明细转成 65 条事实句（`section=结构化:*`，`app/units.py`）入同一索引，事实检索优先命中（S61）；旧任务用 `scripts/backfill_units.py` 回填。向量模型不可用时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
   - 留存与计量（卡 5）：PDF 24h、结果 30 天，启动时与任务结束后清理，删除动作写审计；`usage` 记录模型 token/耗时；`GET /v1/reports` 返回 `usage`。
@@ -50,7 +50,7 @@
 - 板块标签已知问题：公开样本第 6 页表格里的“本人声明”被当成板块标题，导致第 6–11 页子块的 `section` 标成“声明与异议”（只影响标签，不影响检索命中和 `parent_text`）；已在欠债表记录。
 - RAG 已集成（卡 6）：页内 300 字子块写 `chunks`（父块=整页 `pages.text`）；嵌入器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码、子块 `text` 与整页 `parent_text`；向量模型未安装时自动降级 BM25。
 - 抽取也走向量库（2026-12-08，S64）：索引建好后由 `rag_extract.build_context` 按块总数检索、按页去重拼上下文，再交模型出报告，`reports.summary.mode=rag`；索引不可用或上下文不足时自动回退全文抽取。开关 `RETRIEVAL_EXTRACT`（默认 true）。
-- Agent（卡 7）：`deepagent-backend/agent.py` 已接系统提示词 + skill，工具为 `get_job_status`、`get_report_fields`、`get_report_details`（Schema 2.2 全量明细，S60）、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。
+- Agent（卡 7）：`deepagent-backend/agent.py` 只加载问答提示词 `prompts/agent_chat_system_prompt.md`（抽取用长提示词仍供 recognition-api 使用）；工具为 `get_job_status`、`get_report_fields`、`get_report_details`（Schema 2.2 全量明细，S60）、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。Deep Agents 内置文件/子 Agent 工具通过 HarnessProfile 排除，仅保留 6 个业务工具。
 - 基准评测（卡 7）：`middle-platform/evaluation/benchmark.py`，用 recognition-api 的 `.venv` 跑；关键字段（姓名/证件号/报告编号/报告时间）不一致退出码 1。实测 10/10 字段一致。
 - 提示词与长期记忆：`middle-platform/deepagent-backend/prompts/credit_report_extract_system_prompt.md`、`skill_credit_report_extract.md`（Schema 2.0、字段词典、纠错与脱敏规则）；提示词或 skill 改动需重跑同一批用例。
 - OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 2026-12-08 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
@@ -103,6 +103,12 @@
 - 验证：S68–S77 全部通过；实测任务 `j_fca9b609107d422b`（成功）、`j_fda6de2c785a4720`（失败退次）。
 - 操作注意：已在运行的 H5 dev server 需重启一次才能识别新增分包；H5 是 history 路由（URL 不带 `#`）。
 
+## 第 10 轮状态（2026-12-09，质量线）
+
+- #4 提示词瘦身：问答 Agent 改用 721 字符专用提示词（约束/页码/打码/工具规则保留），并用 `HarnessProfile` 排除内置 `ls/read_file/write_file/edit_file/glob/grep/execute/task` 与默认通用子 Agent。单轮输入 7568 → **1236** tokens；真实问答回归（任务 `j_9d95c531059345e2`）调 `get_job_status` + `get_report_fields`，答案含页码、PII 打码、uncertain 提示。
+- #9 OCR 行置信度：新增 `ocr_lines` 表（页码/行号/文本/置信度/坐标），百度 `probability.average` 与本地 RapidOCR `score` 均落库；`GET /v1/reports/{id}/blocks` 新增 `ocr_line_count`、`ocr_lines` 字段，文本照样打码；旧 provider 无逐行能力时自动降级，不影响任务状态。
+- 测试：recognition-api 105 passed（新增 3 条），deepagent-backend 8 passed（新增 2 条提示词/工具守卫）。
+
 ## 欠债表（2026-12-09）
 
 | # | 项 | 优先级 | 卡上线 | 计划/状态 |
@@ -110,12 +116,12 @@
 | 1 | 微信小程序端未编译 | P1 | 否 | 已完成（v0.2.7，appid 待填） |
 | 2 | 支付/短信/对象存储未配置 | P0 | 是 | 上线前 |
 | 3 | Redis 无开机自启 | P3 | 否 | 已完成（v0.3.0，登录启动项 + 幂等脚本） |
-| 4 | Deep Agent 单次约 2750 prompt tokens | P3 | 否 | 提示压缩，未排期 |
+| 4 | Deep Agent prompt tokens 偏高 | P3 | 否 | 已完成（v0.3.6，7568→1236，单轮 <2000） |
 | 5 | 中台 `DELETE /v1/reports/{job_id}` 未实现 | P0 | 是（合规） | 已完成（v0.2.5） |
 | 6 | 百度 OCR 真机只验合成件 | P0 | 是 | 已完成（v0.3.3，脱敏真实版式扫描件 OCR + 抽取通过） |
 | 7 | 本地 RapidOCR 未安装 | P3 | 否 | 需要时装 |
 | 8 | `section` 板块标签误判（第 6–11 页） | P2 | 否 | 已完成（v0.2.8，去掉单元格关键词 + 中文序号） |
-| 9 | OCR 行置信度未落库 | P2 | 否 | 待真实 OCR 授权后做 |
+| 9 | OCR 行置信度未落库 | P2 | 否 | 已完成（v0.3.6，ocr_lines 表 + blocks 接口） |
 | 10 | 旧任务无向量索引 | P2 | 否 | 已完成（v0.3.0，回填 7 个任务） |
 | 11 | 聊天展示原始 PII | P0 | 是 | 已完成（v0.2.6，工具输出统一打码） |
 | 12 | 前端未接 19 键明细/术语/原文块 | P1 | 否 | 已完成（v0.2.7，10 板块 + 原文按页） |

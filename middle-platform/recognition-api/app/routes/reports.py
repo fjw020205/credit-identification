@@ -8,7 +8,7 @@ from .. import db, jobs, reports
 from ..deps import require_user
 from ..errors import ApiError
 from ..logging_setup import mask_text
-from ..pages import list_pages
+from ..pages import list_ocr_lines, list_pages
 from ..retention import safe_unlink
 from ..risk import build_risk, export_pdf
 
@@ -73,7 +73,28 @@ def get_report_blocks(
             for line in row["text"].splitlines()
             if line.strip()
         ]
-        return {"job_id": job_id, "count": len(blocks), "blocks": blocks}
+        ocr_lines = [
+            {
+                "page": row["page"],
+                "line": row["line_no"],
+                "text": mask_text(row["text"]),
+                "confidence": row["confidence"],
+                "box": {
+                    "left": row["left"],
+                    "top": row["top"],
+                    "width": row["width"],
+                    "height": row["height"],
+                },
+            }
+            for row in list_ocr_lines(conn, job_id)
+        ]
+        return {
+            "job_id": job_id,
+            "count": len(blocks),
+            "blocks": blocks,
+            "ocr_line_count": len(ocr_lines),
+            "ocr_lines": ocr_lines,
+        }
 
 
 @router.get("/{job_id}/export.pdf")
