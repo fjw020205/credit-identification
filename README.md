@@ -126,6 +126,9 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 2. 管理端用 `admin` 登录；本地默认密码见 `WORK.md`，上线前必须修改。
 3. H5 首页应渲染出搜索、分类、商品列表，主要接口无 500。
 4. 逐条验收结果见 `验证记录.md`，规格见 `spec.md`。
+5. 真实报告测试必须先本地脱敏，再进链路：
+   `python tools/mask_credit_report.py --input 原报告.pdf --output 脱敏.pdf`
+   要求输出 `leaked_values 0`、`leftover_name_lines 0`；原报告不得送百度 OCR。
 
 ## 默认账号与数据
 
