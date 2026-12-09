@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .config import Settings
 from .jobs import now_iso
+from .storage import StorageProvider, build_storage
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +48,13 @@ def _audit(conn: sqlite3.Connection, job_id: str | None, action: str, detail: st
 
 
 def cleanup_expired(
-    conn: sqlite3.Connection, cfg: Settings, now: datetime | None = None
+    conn: sqlite3.Connection,
+    cfg: Settings,
+    now: datetime | None = None,
+    storage: StorageProvider | None = None,
 ) -> dict[str, int]:
     """按留存配置删除过期 PDF 与结果，返回删除计数。"""
+    storage = storage or build_storage(cfg)
     now = now or datetime.now(timezone.utc)
     pdf_cutoff = _cutoff(now, hours=cfg.retention_pdf_hours)
     result_cutoff = _cutoff(now, days=cfg.retention_result_days)
@@ -62,7 +67,7 @@ def cleanup_expired(
         (pdf_cutoff,),
     ).fetchall()
     for row in rows:
-        if safe_unlink(row["stored_path"], cfg.upload_dir):
+        if storage.delete(row["stored_path"]):
             conn.execute("UPDATE jobs SET stored_path = NULL WHERE id = ?", (row["id"],))
             _audit(conn, row["id"], "retention_purge_pdf", "原始 PDF 超过留存期")
             stats["pdf_deleted"] += 1
@@ -72,7 +77,7 @@ def cleanup_expired(
         "SELECT id, stored_path FROM jobs WHERE created_at < ?", (result_cutoff,)
     ).fetchall()
     for row in rows:
-        safe_unlink(row["stored_path"], cfg.upload_dir)
+        storage.delete(row["stored_path"])
         index_path = cfg.index_dir / f"{row['id']}.faiss"
         if index_path.exists():
             try:

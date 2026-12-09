@@ -5,7 +5,6 @@
 
 import logging
 import time
-from pathlib import Path
 
 from . import db, jobs
 from .config import Settings
@@ -20,6 +19,7 @@ from .pdf import extract_pages, needs_ocr
 from .reports import save_report, save_usage
 from .retention import cleanup_expired
 from .samples import maybe_save_sample
+from .storage import StorageProvider, build_storage
 from .rag_extract import extract_from_vector
 from .units import index_report_units
 
@@ -32,7 +32,9 @@ def process_job(
     provider: OCRProvider | None = None,
     llm_client: LLMClient | None = None,
     embedder: Embedder | None = None,
+    storage: StorageProvider | None = None,
 ) -> None:
+    storage = storage or build_storage(cfg)
     with db.connect(cfg.resolved_db_path) as conn:
         job = jobs.get_job(conn, job_id)
         if job is None or job["status"] != "queued":
@@ -43,7 +45,8 @@ def process_job(
         started = _now()
 
         try:
-            pages = extract_pages(Path(job["stored_path"] or ""))
+            pdf_path = storage.materialize(job["stored_path"])
+            pages = extract_pages(pdf_path)
             low_pages = [p.page for p in pages if needs_ocr(p, cfg.ocr_min_chars)]
             jobs.set_progress(conn, job_id, 30)
             conn.commit()
@@ -55,9 +58,7 @@ def process_job(
             ocr_lines: list[StoredOCRLine] = []
             if low_pages:
                 ocr = provider or get_provider(cfg)
-                ocr_pages = ocr_detailed(
-                    ocr, Path(job["stored_path"] or ""), low_pages
-                )
+                ocr_pages = ocr_detailed(ocr, pdf_path, low_pages)
                 ocr_texts = {
                     number: page.text for number, page in ocr_pages.items()
                 }

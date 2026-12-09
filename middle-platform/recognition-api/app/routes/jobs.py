@@ -1,7 +1,6 @@
 """上传与任务查询接口。"""
 
 import hashlib
-import os
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
@@ -29,6 +28,7 @@ async def create_job(
     user_id: str = Depends(require_user),
 ) -> dict:
     cfg = request.app.state.settings
+    storage = request.app.state.storage
     filename = file.filename or ""
     if not filename.lower().endswith(".pdf"):
         raise ApiError("FILE_TYPE_INVALID", "只接受 PDF 文件")
@@ -37,7 +37,7 @@ async def create_job(
     tmp_path = cfg.upload_dir / f".tmp-{uuid4().hex}.pdf"
     digest = hashlib.sha256()
     size = 0
-    final_path = None
+    stored_ref = None
     try:
         with open(tmp_path, "wb") as out:
             while True:
@@ -73,15 +73,14 @@ async def create_job(
 
             if existing is not None:
                 job_id = existing["id"]
-                final_path = cfg.upload_dir / f"{job_id}.pdf"
-                os.replace(tmp_path, final_path)
+                stored_ref = storage.save(tmp_path, job_id)
                 jobs.clear_job_artifacts(conn, job_id)
                 jobs.reset_for_retry(
                     conn,
                     job_id,
                     original_name=filename,
                     page_count=page_count,
-                    stored_path=str(final_path),
+                    stored_path=stored_ref,
                 )
                 try:
                     (cfg.index_dir / f"{job_id}.faiss").unlink(missing_ok=True)
@@ -102,12 +101,12 @@ async def create_job(
                     request.app.state.ocr_provider,
                     request.app.state.llm_client,
                     request.app.state.embedder,
+                    storage,
                 )
                 return {"job_id": job_id, "status": "queued", "retried": True}
 
             job_id = jobs.new_job_id()
-            final_path = cfg.upload_dir / f"{job_id}.pdf"
-            os.replace(tmp_path, final_path)
+            stored_ref = storage.save(tmp_path, job_id)
             jobs.insert_job(
                 conn,
                 job_id=job_id,
@@ -115,7 +114,7 @@ async def create_job(
                 file_hash=file_hash,
                 original_name=filename,
                 page_count=page_count,
-                stored_path=str(final_path),
+                stored_path=stored_ref,
             )
             jobs.add_audit(
                 conn,
@@ -131,11 +130,12 @@ async def create_job(
             request.app.state.ocr_provider,
             request.app.state.llm_client,
             request.app.state.embedder,
+            storage,
         )
         return {"job_id": job_id, "status": "queued"}
     except Exception:
-        if final_path is not None and final_path.exists():
-            final_path.unlink()
+        if stored_ref is not None:
+            storage.delete(stored_ref)
         raise
     finally:
         if tmp_path.exists():

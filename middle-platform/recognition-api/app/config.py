@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     retention_pdf_hours: int = Field(default=24, ge=1)
     retention_result_days: int = Field(default=30, ge=1)
 
+    # 对象存储：local（默认）/ minio（S3 协议，本地或自建）
+    storage_driver: Literal["local", "minio"] = "local"
+    minio_endpoint: str | None = None
+    minio_access_key: SecretStr | None = None
+    minio_secret_key: SecretStr | None = None
+    minio_bucket: str = "credit-reports"
+    minio_secure: bool = False
+
     data_dir: Path = DEFAULT_DATA_DIR
     db_path: Path | None = None
     # 运行日志落盘与轮转：单文件上限与保留份数
@@ -70,6 +78,26 @@ class Settings(BaseSettings):
         if "pro" in value.lower():
             raise ValueError("模型只能是 flash 版本，禁止使用 deepseek-v4-pro")
         return value
+
+    @model_validator(mode="after")
+    def _minio_requires_credentials(self) -> "Settings":
+        if self.storage_driver == "minio":
+            missing = [
+                name
+                for name, value in (
+                    ("MINIO_ENDPOINT", self.minio_endpoint),
+                    ("MINIO_ACCESS_KEY", self.minio_access_key),
+                    ("MINIO_SECRET_KEY", self.minio_secret_key),
+                )
+                if not value
+            ]
+            if missing:
+                raise ValueError(
+                    "STORAGE_DRIVER=minio 时必须配置：" + "、".join(missing)
+                )
+            if not self.minio_bucket.strip():
+                raise ValueError("MINIO_BUCKET 不能为空")
+        return self
 
     @model_validator(mode="after")
     def _local_boundary_forbids_cloud_ocr(self) -> "Settings":
@@ -101,6 +129,7 @@ class Settings(BaseSettings):
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.index_dir.mkdir(parents=True, exist_ok=True)
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "cache").mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

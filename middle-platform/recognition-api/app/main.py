@@ -21,6 +21,7 @@ from .retention import cleanup_expired
 from .routes.jobs import router as jobs_router
 from .routes.reports import router as reports_router
 from .routes.search import router as search_router
+from .storage import StorageProvider, build_storage
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +31,10 @@ def create_app(
     ocr_provider: OCRProvider | None = None,
     llm_client: LLMClient | None = None,
     embedder: Embedder | None = None,
+    storage: StorageProvider | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
+    storage = storage or build_storage(cfg)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -44,16 +47,17 @@ def create_app(
         init_db(cfg.resolved_db_path)
         try:
             with connect(cfg.resolved_db_path) as conn:
-                stats = cleanup_expired(conn, cfg)
+                stats = cleanup_expired(conn, cfg, storage=storage)
             if stats["pdf_deleted"] or stats["jobs_deleted"]:
                 logger.info("启动留存清理：%s", stats)
         except Exception:
             logger.exception("启动留存清理失败")
         logger.info(
-            "启动 %s v%s，数据边界=%s，数据库=%s",
+            "启动 %s v%s，数据边界=%s，存储=%s，数据库=%s",
             cfg.service_name,
             cfg.version,
             cfg.data_boundary,
+            storage.name,
             cfg.resolved_db_path,
         )
         yield
@@ -64,6 +68,7 @@ def create_app(
     app.state.ocr_provider = ocr_provider
     app.state.llm_client = llm_client
     app.state.embedder = embedder
+    app.state.storage = storage
     app.add_exception_handler(ApiError, api_error_handler)
     app.include_router(jobs_router)
     app.include_router(reports_router)
@@ -86,6 +91,7 @@ def create_app(
             "data_boundary": cfg.data_boundary,
             "vector_store": cfg.vector_store,
             "ocr_provider": cfg.ocr_provider,
+            "storage_driver": storage.name,
         }
         return JSONResponse(body, status_code=200 if db_status == "ok" else 503)
 

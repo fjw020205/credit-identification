@@ -9,7 +9,7 @@ from ..deps import require_user
 from ..errors import ApiError
 from ..logging_setup import mask_text
 from ..pages import list_ocr_lines, list_pages
-from ..retention import safe_unlink
+
 from ..risk import build_risk, export_pdf
 
 router = APIRouter(prefix="/v1/reports", tags=["reports"])
@@ -143,7 +143,7 @@ def delete_report(
         if job["status"] in jobs.ACTIVE_STATUSES:
             raise ApiError("TASK_IN_PROGRESS", "任务处理中，暂不能删除")
 
-        safe_unlink(job["stored_path"], cfg.upload_dir)
+        request.app.state.storage.delete(job["stored_path"])
         try:
             (cfg.index_dir / f"{job_id}.faiss").unlink(missing_ok=True)
         except OSError:

@@ -8,3 +8,5 @@ faiss-cpu>=1.8
 numpy>=1.26
 # 向量检索：本地加载 BGE 类中文嵌入模型；未安装时自动降级 BM25
 sentence-transformers>=3.0
+# 对象存储：STORAGE_DRIVER=minio 时使用；local 模式不导入
+minio>=7.2,<8.0

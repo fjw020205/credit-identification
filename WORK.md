@@ -33,7 +33,7 @@
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（105 条通过）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（110 条通过）。
   - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
   - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
@@ -41,7 +41,8 @@
   - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。Schema 2.2（2026-12-08）：`credit_details` 扩到 19 个键（含 `repayment_status_raw` 原文状态串）、新增 `recovery_records` / `guarantee_records` / `glossary`，明细全量输出；公开样本 15/2/4/12/17 条、0 警告、850 行（S59）。token 预算默认 40000。
   - 检索与样本（卡 6）：**页级父子块**——页内按约 300 字、块间 50 字重叠切子块写 `chunks`，父块直接用 `pages.text` 整页；BGE-M3 + FAISS 建索引，BM25 混合检索；`/v1/search` 返回命中子块 `text` 与同页 `parent_text`。抽取后把 JSON 明细转成 65 条事实句（`section=结构化:*`，`app/units.py`）入同一索引，事实检索优先命中（S61）；旧任务用 `scripts/backfill_units.py` 回填。向量模型不可用时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
   - 留存与计量（卡 5）：PDF 24h、结果 30 天，启动时与任务结束后清理，删除动作写审计；`usage` 记录模型 token/耗时；`GET /v1/reports` 返回 `usage`。
-  - 数据目录 `middle-platform/data/`（SQLite、上传文件、`index/`，已 gitignore）；`/health` 返回服务、数据库、数据边界、向量库。
+  - 数据目录 `middle-platform/data/`（SQLite、上传文件、`index/`，已 gitignore）；`/health` 返回服务、数据库、数据边界、向量库、存储驱动。
+  - 存储（第 11 轮）：`STORAGE_DRIVER=local|minio`；`app/storage.py` 提供 `LocalStorage` 与 `MinioStorage`（S3 SDK、私有桶、24h 留存删除），`jobs.stored_path` 存 `local:`/`minio:` 引用；MinIO 未安装/未启动时 `STORAGE_DRIVER=minio` 启动即报缺失项。
   - 配置只从环境变量/`.env` 读；非法值启动即报字段名，模型名含 `pro` 直接拒绝；老库自动补 `progress`、`stored_path` 两列。
 - 向量库选型：**FAISS**（`faiss-cpu`，索引文件 + SQLite 存元数据），2026-12-08 按用户要求由 Chroma 变更；卡 6 落地。
 - 向量模型（2026-12-08 启用）：`BAAI/bge-small-zh-v1.5`（512 维，24M 参数，CPU 推理），权重在 `middle-platform/data/models/bge-small-zh-v1.5`（已 gitignore），`.env` 的 `EMBEDDING_MODEL` 指向该**本地目录**。只加载本地权重，请求期不联网下载；目录不存在时自动降级 BM25。来源：ModelScope（hf-mirror 实测约 160KB/s，ModelScope 约 1.5MB/s）。
@@ -109,12 +110,23 @@
 - #9 OCR 行置信度：新增 `ocr_lines` 表（页码/行号/文本/置信度/坐标），百度 `probability.average` 与本地 RapidOCR `score` 均落库；`GET /v1/reports/{id}/blocks` 新增 `ocr_line_count`、`ocr_lines` 字段，文本照样打码；旧 provider 无逐行能力时自动降级，不影响任务状态。
 - 测试：recognition-api 105 passed（新增 3 条），deepagent-backend 8 passed（新增 2 条提示词/工具守卫）。
 
-## 欠债表（2026-12-09）
+## 第 11 轮状态（2026-12-10，外部依赖适配层）
+
+- 壳侧新增 `provider/`：`PaymentProvider`、`SmsProvider`、`Factory`；mock 与真实实现各一套，`.env` 的 `PAY_DRIVER` / `SMS_DRIVER` 一行切换。
+- 支付：次数包、订单、回调流水、短信审计四张表；状态机 `pending → paying → paid → refunded`；HMAC-SHA256 验签、±300 秒时间窗、nonce 防重放、`notify_id` 唯一键 + 行锁 + 事务；支付成功与次数入账同事务，退款只在次数未使用时允许。
+- 短信：60 秒/号、10 条/日/号、30 条/日/IP、5 分钟有效、错 5 次锁 15 分钟、一次性 ticket；mock 固定 123456。
+- H5：`packages.vue`、`pay.vue`；次数为 0 时引导购买；H5 构建通过（4 页）。
+- 中台：`app/storage.py` local/MinIO 双实现；上传、流水线、留存、删除、`/health` 全接；recognition-api 110 passed（新增 5 条存储测试）。
+- 解耦检验：`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config` 对模块零引用；模块 PHP lint 全过；未登录访问新接口 401，回调坏签名 HTTP 401。
+- 验收脚本：`crmeb-v8/backend/modules/credit_recognition/scripts/verify_billing.php`，14 项全过。
+- 真实边界：无商户号/短信账号，微信支付与阿里云短信只做配置校验 + 离线签名测试；MinIO 用 Fake 客户端测通，未起真实 MinIO 服务。
+
+## 欠债表（2026-12-10）
 
 | # | 项 | 优先级 | 卡上线 | 计划/状态 |
 |---|---|---|---|---|
 | 1 | 微信小程序端未编译 | P1 | 否 | 已完成（v0.2.7，appid 待填） |
-| 2 | 支付/短信/对象存储未配置 | P0 | 是 | 上线前 |
+| 2 | 支付/短信/对象存储未配置 | P0 | 是 | mock 支付/短信已完成；MinIO 适配完成但未起真实服务；真实商户号/短信账号未接 |
 | 3 | Redis 无开机自启 | P3 | 否 | 已完成（v0.3.0，登录启动项 + 幂等脚本） |
 | 4 | Deep Agent prompt tokens 偏高 | P3 | 否 | 已完成（v0.3.6，7568→1236，单轮 <2000） |
 | 5 | 中台 `DELETE /v1/reports/{job_id}` 未实现 | P0 | 是（合规） | 已完成（v0.2.5） |
@@ -136,6 +148,8 @@
 | 21 | 小程序未真机验证 | P1 | 是（上线） | 需微信开发者工具与真机 |
 | 22 | 单个超大板块（50+ 账户）未按账户再切 | P2 | 否 | 已完成（v0.3.0，单页超限按行切） |
 | 23 | 普通管理员复核权限未配置 | P2 | 否 | 已完成（v0.3.0，征信复核员角色 + reviewer 账号） |
+| 24 | 真实微信支付/阿里云短信账号未接 | P1 | 否（演示项目） | 需企业主体与密钥；代码/配置校验已就绪 |
+| 25 | 真实 MinIO 服务未联调 | P2 | 否 | 有 Docker 或 minio.exe 后一条命令启动，再用 `STORAGE_DRIVER=minio` 复测 |
 | 24 | 真实版式标题识别：机构查询记录明细、说明页 | P2 | 否 | 已完成（v0.3.2） |
 | 25 | OCR 表格/行重建（扫描件抽取为空） | P1 | 否 | 已完成（v0.3.3，accurate 坐标 + 行合并） |
 | 26 | 数据库无自动备份与恢复演练 | P0 | 是 | 已完成（v0.3.4，每日 03:00 + 保留 7 份 + 恢复校验） |

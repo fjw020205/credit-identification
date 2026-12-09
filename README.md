@@ -79,7 +79,7 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 配置：`crmeb-v8/backend/.env` 的 `[RECOGNITION]`（`BASE_URL` 默认 `http://127.0.0.1:8021`、`API_KEY` 可空、`USER_PREFIX`）。
 - 页面：`http://127.0.0.1:8080/pages-modules/credit_recognition/index`（需登录；H5 是 history 路由，不带 `#`）。
 - 接口：`/api/v2/credit/upload|job/{id}|report/{id}|quota`，壳只通过 HTTP 调中台，核心目录零改动。
-- 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣。
+- 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣；次数为 0 时可在 H5 购买次数包（演示支付）。
 - 删除：`DELETE /api/v2/credit/report/{job_id}`，删除本人报告；处理中不可删。
 - 导出：`GET /api/v2/credit/export/{job_id}` 返回 PDF；报告响应含 `risk` 风险解读。
 - 失败重试：同一失败文件再次上传会重置原任务并重跑，不再被哈希幂等挡住。
@@ -127,6 +127,24 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 问答 Agent 只加载 `prompts/agent_chat_system_prompt.md`（721 字符）；抽取长提示词仅供 recognition-api，单轮输入从 7568 降到 1236 tokens。
 - Deep Agents 内置文件/子 Agent 工具已用 `HarnessProfile` 排除，6 个业务工具全部保留；改提示词后要重启 2024。
 - 扫描页逐行文本与置信度写入 `ocr_lines` 表；`GET /v1/reports/{job_id}/blocks` 返回 `ocr_line_count` 与 `ocr_lines`（页码/行号/文本/置信度/坐标，文本已打码）。
+
+## 外部依赖适配层与模拟支付（第 11 轮）
+
+- 壳侧 `backend/modules/credit_recognition/provider/`：`PaymentProvider`、`SmsProvider`、`Factory`；mock 与真实实现各一套。
+- `.env` 一行切换：`PAY_DRIVER=mock|wechat`、`SMS_DRIVER=mock|aliyun`；`MOCK_PAY_SECRET` 只用于本地演示。
+- 支付状态机：待支付 → 支付中 → 已支付 → 已退款；回调 HMAC-SHA256 验签、±300 秒时间窗、nonce 防重放、`notify_id` 唯一键 + 事务幂等；退款只在次数未使用时允许。
+- 短信：60 秒/号、10 条/日/号、30 条/日/IP、5 分钟有效、错 5 次锁 15 分钟、一次性 ticket；mock 固定 `123456`。
+- H5：`packages.vue`（次数包 + 手机号验证）、`pay.vue`（模拟收银台 + 退款演示）。
+- 接口：`GET /api/v2/credit/packages`、`POST /api/v2/credit/orders`、`POST /api/v2/credit/orders/{no}/mock-confirm`、`POST /api/v2/credit/pay/mock/notify`（免登录、验签）等。
+- 验收：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（14 项）。
+- 真实边界：没有企业商户号，微信支付/阿里云短信只做配置校验与离线签名测试；不会声称真实扣款或真实短信到达。
+
+## 对象存储（第 11 轮，中台）
+
+- `STORAGE_DRIVER=local|minio`；MinIO 走 S3 协议，代码与云 OSS 基本一致。
+- 本机起 MinIO（二选一）：`docker run -d -p 9000:9000 -p 9001:9001 -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 minio/minio server /data --console-address ":9001"`，或下载 `minio.exe` 后 `minio.exe server .\data --console-address ":9001"`。
+- `.env` 配 `MINIO_ENDPOINT=127.0.0.1:9000`、`MINIO_ACCESS_KEY`、`MINIO_SECRET_KEY`、`MINIO_BUCKET=credit-reports`；缺项时服务启动即报错。
+- 当前默认 `local`，MinIO 适配层用 Fake 客户端测试；未起真实 MinIO 服务。
 
 ## 怎么测
 
