@@ -14,7 +14,7 @@ from app.extract import (
     extract_report,
     extract_report_from_context,
 )
-from app.sections import SectionBlock
+from app.sections import SectionBlock, _match_heading
 from app.sections import split_sections
 from app.llm import DeepSeekClient
 from app.pages import StoredPage
@@ -264,6 +264,12 @@ def test_chunk_section_blocks_splits_oversized_single_page():
     assert len(chunks) >= 2
     assert all(sum(len(item.text) for item in chunk) <= 3000 for chunk in chunks)
     assert all(item.page == 4 for chunk in chunks for item in chunk)
+
+
+def test_match_heading_real_layout():
+    """真实报告标题：机构查询记录明细、说 明。"""
+    assert _match_heading("机构查询记录明细") == "查询记录"
+    assert _match_heading("说 明") == "术语与说明"
 
 
 def test_split_sections_flushes_per_page():
