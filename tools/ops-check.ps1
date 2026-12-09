@@ -84,8 +84,20 @@ if ($failures.Count -gt 0) {
 
     if ($WebhookUrl) {
         try {
-            $body = @{ text = '[credit-recognition] check failed: ' + ($failures -join '; ') } | ConvertTo-Json -Compress
-            Invoke-RestMethod -Uri $WebhookUrl -Method Post -ContentType 'application/json; charset=utf-8' -Body $body -TimeoutSec $TimeoutSec | Out-Null
+            $text = '[credit-recognition] check failed: ' + ($failures -join '; ')
+            $targetHost = ([uri]$WebhookUrl).Host
+            if ($targetHost -match 'feishu\.cn|larksuite\.com') {
+                # Feishu / Lark custom bot
+                $payload = @{ msg_type = 'text'; content = @{ text = $text } }
+            } elseif ($targetHost -match 'qyapi\.weixin\.qq\.com') {
+                # WeCom (WeChat Work) group bot
+                $payload = @{ msgtype = 'text'; text = @{ content = $text } }
+            } else {
+                $payload = @{ text = $text }
+            }
+            $body = $payload | ConvertTo-Json -Compress -Depth 5
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+            Invoke-RestMethod -Uri $WebhookUrl -Method Post -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec $TimeoutSec | Out-Null
         } catch {
             ($stamp + ' ALERT webhook failed ' + $_.Exception.Message) | Out-File -FilePath $alertFile -Append -Encoding utf8
         }

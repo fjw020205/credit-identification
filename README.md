@@ -130,12 +130,16 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 5. 真实报告测试必须先本地脱敏，再进链路：
    `python tools/mask_credit_report.py --input 原报告.pdf --output 脱敏.pdf`
    要求输出 `leaked_values 0`、`leftover_name_lines 0`；原报告不得送百度 OCR。
+6. 基准评测（中台 8021 运行时）：
+   `cd middle-platform\recognition-api; .\.venv\Scripts\python.exe evaluation\run_benchmark.py --benchmark evaluation\benchmark.json`
+   样本 3 份（1 份脱敏真实 + 2 份合成，合成项 JSON 标 `source=synthetic`），全部 PASS 才算通过。
+   脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 只留本地、不入库；首次运行前用 `tools\mask_credit_report.py` 生成并放到该路径，缺这份时该用例会报“文件不存在”。
 
 ## 运维：备份、巡检、日志（第 9 轮）
 
 - 数据库备份：`tools\backup-recognition.ps1`，计划任务 `CreditRecognitionBackup` 每日 03:00，保留 7 份在 `middle-platform\data\backups`；恢复演练 `scripts\backup_db.py --restore-check-only`。
 - 健康巡检：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops-check.ps1`，检查 8021 `/health`、8011 `/health.php`、H5 8080、管理端 1619、Redis `PING`、备份任务结果；日志 `middle-platform\data\ops\ops-<日期>.log`。
-- 告警：巡检失败退出码 1，并追加 `middle-platform\data\ops\alerts.log`；设置环境变量 `OPS_ALERT_WEBHOOK` 后同时 POST `{"text": "..."}`。
+- 告警：巡检失败退出码 1，并追加 `middle-platform\data\ops\alerts.log`；设置 `OPS_ALERT_WEBHOOK` 后按地址自动适配——飞书/Lark 自定义机器人 `{"msg_type":"text","content":{"text":"..."}}`，企业微信机器人 `{"msgtype":"text","text":{"content":"..."}}`，其他地址发 `{"text":"..."}`。
 - 日志轮转：中台 `middle-platform\data\logs\recognition.log` 进程内轮转（5MB × 5）；壳日志超过 7 天由 `tools\rotate-logs.ps1` 压缩到 `runtime\log\archive\yyyyMM`，归档 30 天、巡检日志 14 天。
 - 计划任务：`CreditRecognitionOpsCheck` 每 15 分钟、`CreditRecognitionLogRotate` 每日 03:30。
 

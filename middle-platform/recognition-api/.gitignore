@@ -4,3 +4,5 @@ __pycache__/
 .env
 .pytest_cache/
 data/
+# 脱敏真实报告样本只留本地，不入库
+evaluation/fixtures/masked-real.pdf

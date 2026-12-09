@@ -2,6 +2,22 @@
 
 按时间倒序，最新的在最上面。每条含日期、现象、原因、处理、预防、版本节点。
 
+## 2026-12-09 第 9 轮 A 线补丁
+
+### P64 评估样本目录被 `.gitignore` 的 `data/` 吞掉
+- 现象：`evaluation/data/*.pdf` 放好后 `git status` 看不到，提交会漏样本。
+- 原因：`recognition-api/.gitignore` 的 `data/` 匹配任意层级的 data 目录。
+- 处理：样本目录改名 `evaluation/fixtures/`，`benchmark.json` 改用相对路径，重跑 3/3 PASS。
+- 预防：变成自动检查——提交前跑 `git status --untracked-files=all`，新增样本目录不叫 `data`。
+- 版本节点：v0.3.5。
+
+### P63 告警 webhook 只发通用 `{"text"}`，飞书/企微机器人不认
+- 现象：巡检失败能退出 1，但飞书/企业微信自定义机器人收不到消息或报参数错误。
+- 原因：两类机器人要求不同 JSON 结构，原先统一发 `{"text": "..."}`。
+- 处理：按 webhook host 自动适配（`feishu.cn|larksuite.com` → `msg_type/content.text`；`qyapi.weixin.qq.com` → `msgtype/text.content`；其他保持通用），body 用 UTF-8 字节发送。
+- 预防：加进测试用例——本地监听器 + 关闭端口制造失败，三种 URL 形态各跑一次并核对 body 与退出码。
+- 版本节点：v0.3.5。
+
 ## 2026-12-09 第 9 轮：真实报告脱敏验证
 
 ### P62 巡检脚本把 Redis ping 的 true 当成失败
