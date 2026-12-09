@@ -4,6 +4,7 @@ import httpx
 
 import app.extract as extract_mod
 from app.extract import (
+    _chunk_section_blocks,
     _clean_report,
     _declaration_blocks,
     _merge_partials,
@@ -13,6 +14,7 @@ from app.extract import (
     extract_report,
     extract_report_from_context,
 )
+from app.sections import SectionBlock
 from app.sections import split_sections
 from app.llm import DeepSeekClient
 from app.pages import StoredPage
@@ -189,7 +191,6 @@ def test_merge_partials_dedupes_records_with_alias_keys():
             {
                 "organization": "某银行",
                 "business_type": "个人经营性贷款",
-                "open_date": "2020-05-15",
                 "responsibility_amount": 200000.0,
                 "responsible_party_type": "保证",
                 "guarantee_contract_id": "C1",
@@ -252,6 +253,32 @@ def test_reconcile_counts_uses_detail_lengths():
     # 信贷账户数、查询条数不回填，避免掩盖明细漏抽
     assert "credit_account_count" not in evidence
     assert "query_record_count" not in evidence
+
+
+def test_chunk_section_blocks_splits_oversized_single_page():
+    """单页文本超长（如 50+ 账户挤在一页）也要按行再切，不能整块送模型。"""
+    block = SectionBlock(
+        "信贷交易信息明细", 4, "账户 某银行 贷款 余额 1000.00 正常\n" * 400
+    )
+    chunks = _chunk_section_blocks([block], max_chars=3000)
+    assert len(chunks) >= 2
+    assert all(sum(len(item.text) for item in chunk) <= 3000 for chunk in chunks)
+    assert all(item.page == 4 for chunk in chunks for item in chunk)
+
+
+def test_split_sections_flushes_per_page():
+    """板块跨页时每页单独成块，页码才不会错位，超大板块也能按页切小。"""
+    pages = [
+        StoredPage(page=1, text="三信贷交易信息明细\n账户A", source="text", bbox=None),
+        StoredPage(page=2, text="账户B", source="text", bbox=None),
+        StoredPage(page=3, text="账户C", source="text", bbox=None),
+    ]
+    blocks = split_sections(pages)
+    assert [(block.section, block.page) for block in blocks] == [
+        ("信贷交易信息明细", 1),
+        ("信贷交易信息明细", 2),
+        ("信贷交易信息明细", 3),
+    ]
 
 
 def test_extract_report_batches_large_report(monkeypatch):

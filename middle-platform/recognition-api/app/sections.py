@@ -86,6 +86,8 @@ def split_sections(pages: list[StoredPage]) -> list[SectionBlock]:
             if not buffer:
                 current_page = page.page
             buffer.append(line)
+        # 每页落块：块不跨页，页码才准确；超大板块也能按页切小
+        flush()
 
     flush()
     if not blocks:

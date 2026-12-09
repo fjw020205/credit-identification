@@ -184,14 +184,42 @@ def _section_summary(blocks: list[SectionBlock]) -> list[dict]:
     return [{"name": name, "page": page} for name, page in seen.items()]
 
 
+def _split_oversized_block(
+    block: SectionBlock, max_chars: int
+) -> list[SectionBlock]:
+    """单页文本本身超过上限时按行再切，页码不变；极端长行硬切。"""
+    if len(block.text) <= max_chars:
+        return [block]
+    pieces: list[SectionBlock] = []
+    lines = block.text.splitlines(keepends=True)
+    buffer = ""
+    for line in lines:
+        while len(line) > max_chars:
+            if buffer:
+                pieces.append(SectionBlock(block.section, block.page, buffer))
+                buffer = ""
+            pieces.append(SectionBlock(block.section, block.page, line[:max_chars]))
+            line = line[max_chars:]
+        if buffer and len(buffer) + len(line) > max_chars:
+            pieces.append(SectionBlock(block.section, block.page, buffer))
+            buffer = ""
+        buffer += line
+    if buffer:
+        pieces.append(SectionBlock(block.section, block.page, buffer))
+    return pieces
+
+
 def _chunk_section_blocks(
     blocks: list[SectionBlock], max_chars: int | None = None
 ) -> list[list[SectionBlock]]:
     max_chars = max_chars or _BATCH_CALL_CHARS
+    flat: list[SectionBlock] = []
+    for block in blocks:
+        flat.extend(_split_oversized_block(block, max_chars))
     chunks: list[list[SectionBlock]] = []
     current: list[SectionBlock] = []
     used = 0
-    for block in blocks:
+    for block in flat:
         size = len(block.text) + 64
         if current and used + size > max_chars:
             chunks.append(current)
@@ -303,13 +331,13 @@ def _record_signature(item, key: str) -> str:
             item, ("party_type", "responsibility_type", "responsible")
         )
         amount = item.get("responsibility_amount") or _field_by_hint(item, ("amount",))
-        open_date = item.get("open_date") or _field_by_hint(item, ("open",))
+        # 分批边界会让同一条记录的 open_date 有时缺失，签名只取两批都稳定的核心字段
         parts = (
             party_type,
             item.get("organization"),
             item.get("business_type"),
-            open_date,
             amount,
+            item.get("balance"),
         )
         if any(part not in (None, "") for part in parts):
             return "guarantee:" + "|".join(str(part or "") for part in parts)
