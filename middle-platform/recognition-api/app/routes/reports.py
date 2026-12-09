@@ -2,13 +2,15 @@
 
 import json
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
 from .. import db, jobs, reports
 from ..deps import require_user
 from ..errors import ApiError
 from ..logging_setup import mask_text
 from ..pages import list_pages
+from ..retention import safe_unlink
+from ..risk import build_risk, export_pdf
 
 router = APIRouter(prefix="/v1/reports", tags=["reports"])
 
@@ -52,6 +54,7 @@ def get_report(
             "warnings": summary.get("warnings", []),
             "report": summary.get("report"),
             "mode": summary.get("mode"),
+            "risk": build_risk(fields),
             "usage": reports.get_usage(conn, job_id),
         }
 
@@ -71,3 +74,66 @@ def get_report_blocks(
             if line.strip()
         ]
         return {"job_id": job_id, "count": len(blocks), "blocks": blocks}
+
+
+@router.get("/{job_id}/export.pdf")
+def export_report(
+    job_id: str, request: Request, user_id: str = Depends(require_user)
+) -> Response:
+    """导出不含原文的结果 PDF。"""
+    cfg = request.app.state.settings
+    with db.connect(cfg.resolved_db_path) as conn:
+        _owned_job(conn, job_id, user_id)
+        row = reports.get_report(conn, job_id)
+        if row is None:
+            raise ApiError("NOT_FOUND", "结果不存在")
+        fields = {}
+        for item in reports.list_fields(conn, job_id):
+            key = item.pop("field_key")
+            fields[key] = item
+        jobs.add_audit(
+            conn,
+            job_id=job_id,
+            actor=user_id,
+            action="export_pdf",
+            ip=request.client.host if request.client else None,
+        )
+        pdf = export_pdf(job_id, fields, build_risk(fields))
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="credit-{job_id}.pdf"'
+        },
+    )
+
+
+@router.delete("/{job_id}", status_code=204)
+def delete_report(
+    job_id: str, request: Request, user_id: str = Depends(require_user)
+) -> Response:
+    """删除本人报告：原文、结果、索引、关联样本，审计保留。"""
+    cfg = request.app.state.settings
+    with db.connect(cfg.resolved_db_path) as conn:
+        job = jobs.get_job(conn, job_id)
+        # 他人任务与不存在统一 404，不暴露是否存在
+        if job is None or job["user_id"] != user_id:
+            raise ApiError("NOT_FOUND", "任务不存在")
+        if job["status"] in jobs.ACTIVE_STATUSES:
+            raise ApiError("TASK_IN_PROGRESS", "任务处理中，暂不能删除")
+
+        safe_unlink(job["stored_path"], cfg.upload_dir)
+        try:
+            (cfg.index_dir / f"{job_id}.faiss").unlink(missing_ok=True)
+        except OSError:
+            pass
+        conn.execute("DELETE FROM extract_samples WHERE job_id = ?", (job_id,))
+        jobs.add_audit(
+            conn,
+            job_id=job_id,
+            actor=user_id,
+            action="delete_report",
+            ip=request.client.host if request.client else None,
+        )
+        conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    return Response(status_code=204)

@@ -18,7 +18,7 @@ def _cutoff(now: datetime, **delta) -> str:
     return (now - timedelta(**delta)).isoformat(timespec="seconds")
 
 
-def _safe_unlink(stored_path: str | None, upload_dir: Path) -> bool:
+def safe_unlink(stored_path: str | None, upload_dir: Path) -> bool:
     """只删除上传目录内的文件，避免数据库里的脏路径误删其他文件。"""
     if not stored_path:
         return False
@@ -62,7 +62,7 @@ def cleanup_expired(
         (pdf_cutoff,),
     ).fetchall()
     for row in rows:
-        if _safe_unlink(row["stored_path"], cfg.upload_dir):
+        if safe_unlink(row["stored_path"], cfg.upload_dir):
             conn.execute("UPDATE jobs SET stored_path = NULL WHERE id = ?", (row["id"],))
             _audit(conn, row["id"], "retention_purge_pdf", "原始 PDF 超过留存期")
             stats["pdf_deleted"] += 1
@@ -72,7 +72,7 @@ def cleanup_expired(
         "SELECT id, stored_path FROM jobs WHERE created_at < ?", (result_cutoff,)
     ).fetchall()
     for row in rows:
-        _safe_unlink(row["stored_path"], cfg.upload_dir)
+        safe_unlink(row["stored_path"], cfg.upload_dir)
         index_path = cfg.index_dir / f"{row['id']}.faiss"
         if index_path.exists():
             try:

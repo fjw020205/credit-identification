@@ -65,10 +65,45 @@ async def create_job(
         file_hash = digest.hexdigest()
         with db.connect(cfg.resolved_db_path) as conn:
             existing = jobs.find_by_hash(conn, user_id, file_hash)
-            if existing is not None:
+            # 已成功/处理中的同文件直接复用；失败任务允许用同一文件重试
+            if existing is not None and existing["status"] != "failed":
                 return {"job_id": existing["id"], "status": existing["status"]}
             if jobs.user_has_active_job(conn, user_id):
                 raise ApiError("TASK_IN_PROGRESS", "已有处理中的任务，请稍后再试")
+
+            if existing is not None:
+                job_id = existing["id"]
+                final_path = cfg.upload_dir / f"{job_id}.pdf"
+                os.replace(tmp_path, final_path)
+                jobs.clear_job_artifacts(conn, job_id)
+                jobs.reset_for_retry(
+                    conn,
+                    job_id,
+                    original_name=filename,
+                    page_count=page_count,
+                    stored_path=str(final_path),
+                )
+                try:
+                    (cfg.index_dir / f"{job_id}.faiss").unlink(missing_ok=True)
+                except OSError:
+                    pass
+                jobs.add_audit(
+                    conn,
+                    job_id=job_id,
+                    actor=user_id,
+                    action="retry_upload",
+                    ip=_client_ip(request),
+                )
+                conn.commit()
+                background_tasks.add_task(
+                    process_job,
+                    job_id,
+                    cfg,
+                    request.app.state.ocr_provider,
+                    request.app.state.llm_client,
+                    request.app.state.embedder,
+                )
+                return {"job_id": job_id, "status": "queued", "retried": True}
 
             job_id = jobs.new_job_id()
             final_path = cfg.upload_dir / f"{job_id}.pdf"

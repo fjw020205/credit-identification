@@ -77,7 +77,16 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 页面：`http://127.0.0.1:8080/pages-modules/credit_recognition/index`（需登录；H5 是 history 路由，不带 `#`）。
 - 接口：`/api/v2/credit/upload|job/{id}|report/{id}|quota`，壳只通过 HTTP 调中台，核心目录零改动。
 - 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣。
-- 验收：`验证记录.md` S68–S77。
+- 删除：`DELETE /api/v2/credit/report/{job_id}`，删除本人报告；处理中不可删。
+- 导出：`GET /api/v2/credit/export/{job_id}` 返回 PDF；报告响应含 `risk` 风险解读。
+- 失败重试：同一失败文件再次上传会重置原任务并重跑，不再被哈希幂等挡住。
+- 验收：`验证记录.md` S68–S77、第 4 轮 S79 起。
+
+## 中台新增接口（第 4 轮）
+
+- `DELETE /v1/reports/{job_id}`：删除原文、结果、索引与关联样本，留审计，返回 204。
+- `GET /v1/reports/{job_id}/export.pdf`：导出 PDF（核心字段 + 页码 + 状态 + 风险解读 + 免责声明）。
+- `GET /v1/reports/{job_id}`：响应新增 `risk: {points, disclaimer, generated_at}`。
 
 ## 怎么测
 

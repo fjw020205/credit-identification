@@ -68,6 +68,41 @@ def get_job(conn: sqlite3.Connection, job_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+def clear_job_artifacts(conn: sqlite3.Connection, job_id: str) -> None:
+    """清空任务结果与检索产物，供失败任务重跑；审计记录保留。"""
+    for table in (
+        "reports",
+        "fields",
+        "pages",
+        "chunks",
+        "citations",
+        "usage",
+        "extract_samples",
+    ):
+        conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
+
+
+def reset_for_retry(
+    conn: sqlite3.Connection,
+    job_id: str,
+    *,
+    original_name: str,
+    page_count: int,
+    stored_path: str,
+) -> None:
+    """把失败任务重置为 queued；created_at 重置为本次重试时间。"""
+    ts = now_iso()
+    conn.execute(
+        """
+        UPDATE jobs SET original_name = ?, stored_path = ?, status = 'queued',
+            progress = 0, error_code = NULL, error_message = NULL,
+            page_count = ?, created_at = ?, updated_at = ?
+        WHERE id = ? AND status = 'failed'
+        """,
+        (original_name, stored_path, page_count, ts, ts, job_id),
+    )
+
+
 def set_progress(conn: sqlite3.Connection, job_id: str, progress: int) -> None:
     """仅推进进度，不改状态；供处理中任务按阶段回报。"""
     conn.execute(
