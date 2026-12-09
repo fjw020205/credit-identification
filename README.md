@@ -96,6 +96,14 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 功能：按任务/复核状态筛选，查看 10 个核心字段、页码、风险解读，填写备注并标记已复核/退回。
 - 普通管理员需在角色权限里勾选“征信复核”菜单及 3 个接口节点。
 
+## 结果页明细与原文（第 6 轮）
+
+- 结果页展示 10 个板块：报告信息、个人信息、信贷汇总、信贷明细、追偿、担保、公共记录、查询、声明、术语表。
+- 信贷明细按 19 个键横向滚动展示；术语表、查询记录等按表格展示。
+- “原文按页”调用 `GET /api/v2/credit/blocks/{job_id}`，按页聚合 words，共 15 页可翻页。
+- 小程序端：`cd crmeb-v8\frontend\uni-app; npm run build:mp-weixin`，产物在 `dist\build\mp-weixin`。
+- 小程序 appid 与合法域名未配置；导入微信开发者工具前在 `src/manifest.json` 的 `mp-weixin.appid` 填入自己的 appid。
+
 ## 聊天 PII 打码（第 5 轮）
 
 - `middle-platform/deepagent-backend/pii.py`：证件号保留前 6 后 4，手机号保留前 3 后 4，16–19 位卡号保留前 4 后 4。

@@ -4,6 +4,20 @@
 
 ## 2026-12-09 第 4 轮开工前已知问题
 
+### P47 Redis 重启后本地 token 全部失效
+- 现象：重启 WSL Redis 后，壳接口返回 401，健康检查期间还出现 503。
+- 原因：登录态存在 Redis；重启后 token 与验证码缓存清空。
+- 处理：重新走 `/api/login/mobile` 登录；验证码按真实前缀 `cache_6b16ed5f05a8d:code_<phone>` 写入。
+- 预防：本地测试脚本先登录再跑接口，不假设 token 长期有效；Redis 重启后先做一次登录冒烟。
+- 版本节点：v0.2.7。
+
+### P46 小程序仍调用 H5 专用导出函数
+- 现象：小程序编译产物里同时出现 `exportCreditPdf` 与 `downloadFile`，H5 专用请求先执行，失败时不会走小程序下载。
+- 原因：`const buffer = await exportCreditPdf(...)` 写在 `#ifdef H5` 条件块之外。
+- 处理：把调用与 Blob 使用一起放进 `#ifdef H5`；小程序改走 `uni.downloadFile + uni.openDocument`。
+- 预防：条件编译检查时，H5-only API 的调用与使用必须成对放在同一个 `#ifdef H5` 内。
+- 版本节点：v0.2.7。
+
 ### P45 菜单脚本写入生成列报 3105
 - 现象：`install_menu.php` 插入菜单时报 `The value specified for generated column 'menu_key_unique' ... is not allowed`。
 - 原因：`eb_system_menus.menu_key_unique` 是数据库生成列，不能显式赋值。
