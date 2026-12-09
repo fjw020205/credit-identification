@@ -157,7 +157,7 @@ def _ensure_within_deadline(started: float, sla_seconds: int) -> None:
 
 
 def _record_usage(conn, job_id: str, client: LLMClient) -> None:
-    usage = getattr(client, "last_usage", None)
+    usage = getattr(client, "usage_totals", None) or getattr(client, "last_usage", None)
     if not usage:
         return
     try:

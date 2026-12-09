@@ -4,6 +4,7 @@
 交给后续抽取判断是否为征信报告。
 """
 
+import re
 from dataclasses import dataclass
 
 from .pages import StoredPage
@@ -16,10 +17,12 @@ SECTION_HEADINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("信贷交易信息明细", ("信贷交易信息明细", "信贷交易信息")),
     ("公共信息明细", ("公共信息明细", "公共信息")),
     ("查询记录", ("查询记录", "查询记录明细")),
-    ("声明与异议", ("声明与异议", "异议标注", "本人声明")),
+    # “本人声明”“异议标注”常作为表格单元格出现，不能作为板块标题，否则会把后续明细误标
+    ("声明与异议", ("声明与异议",)),
 )
 
 _HEADING_MAX_LEN = 24
+_LEADING_ORDINAL = re.compile(r"^[一二三四五六七八九十]+[、.．]?")
 
 
 @dataclass(frozen=True)
@@ -35,9 +38,16 @@ def _match_heading(line: str) -> str | None:
         return None
     if len(line) > _HEADING_MAX_LEN:
         return None
+    normalized = "".join(line.split())
+    # 报告里的标题常带中文序号：二信息概要、三信贷交易信息明细
+    normalized = _LEADING_ORDINAL.sub("", normalized)
     for name, keywords in SECTION_HEADINGS:
-        if any(keyword in line for keyword in keywords):
-            return name
+        for keyword in keywords:
+            if normalized == keyword:
+                return name
+            # 允许标题后带简短括号说明，但不能是数据行
+            if normalized.startswith(keyword) and len(normalized) - len(keyword) <= 4:
+                return name
     return None
 
 

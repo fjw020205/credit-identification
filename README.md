@@ -88,6 +88,14 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - `GET /v1/reports/{job_id}/export.pdf`：导出 PDF（核心字段 + 页码 + 状态 + 风险解读 + 免责声明）。
 - `GET /v1/reports/{job_id}`：响应新增 `risk: {points, disclaimer, generated_at}`。
 
+## 抽取分批与 completion 上限（第 7 轮）
+
+- 大报告按 6 批抽取：头部、信贷明细、担保/追偿、公共/查询、声明、术语；小报告仍单次调用。
+- 合并时按业务键去重，担保/追偿的别名字段（如 `contract_id` / `guarantee_contract_id`）不会造成重复。
+- 声明按全页“本人声明/异议标注”关键词扫描，页码取真实页。
+- 担保笔数按担保明细条数对齐（含担保责任与其他相关还款责任）；信贷账户数、查询条数不做回填，明细漏抽会保留警告。
+- 重跑命令：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\reprocess_job.py --job-id j_xxx`。
+
 ## 管理端复核台（第 5 轮）
 
 - 入口：`http://127.0.0.1:1619/admin/creditRecognition/review`，侧边栏“征信复核”。

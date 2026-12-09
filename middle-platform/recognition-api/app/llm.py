@@ -38,6 +38,12 @@ class DeepSeekClient:
         self._model = model
         self._client = client
         self.last_usage: dict | None = None
+        self.usage_totals: dict = {
+            "model": model,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "latency_ms": 0,
+        }
 
     def complete_json(self, system_prompt: str, user_prompt: str) -> dict:
         started = time.monotonic()
@@ -81,6 +87,8 @@ class DeepSeekClient:
             "completion_tokens": int(usage.get("completion_tokens") or 0),
             "latency_ms": int((time.monotonic() - started) * 1000),
         }
+        for key in ("prompt_tokens", "completion_tokens", "latency_ms"):
+            self.usage_totals[key] += self.last_usage[key]
         if choice.get("finish_reason") == "length":
             logger.warning("模型输出被截断（finish_reason=length）")
         return _parse_json(content)

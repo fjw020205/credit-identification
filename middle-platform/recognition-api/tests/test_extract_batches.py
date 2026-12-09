@@ -1,0 +1,302 @@
+"""分批抽取：分组、合并去重、上下文分批与 usage 累加。"""
+
+import httpx
+
+import app.extract as extract_mod
+from app.extract import (
+    _clean_report,
+    _declaration_blocks,
+    _merge_partials,
+    _page_chunks,
+    _reconcile_counts,
+    _split_context_chunks,
+    extract_report,
+    extract_report_from_context,
+)
+from app.sections import split_sections
+from app.llm import DeepSeekClient
+from app.pages import StoredPage
+
+from test_extract import valid_response
+
+EVIDENCE = valid_response()["field_evidence"]
+
+
+class BatchLLM:
+    def __init__(self):
+        self.calls: list[str] = []
+        self.last_usage = {
+            "model": "deepseek-flash",
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "latency_ms": 1000,
+        }
+        self.usage_totals = {
+            "model": "deepseek-flash",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "latency_ms": 0,
+        }
+
+    def complete_json(self, system_prompt: str, user_prompt: str) -> dict:
+        self.calls.append(user_prompt)
+        part = 1
+        for number in (1, 2, 3, 4, 5):
+            if f"这是第 {number} 批" in user_prompt:
+                part = number
+        account = {
+            "account_id": f"A{part}",
+            "organization": "某银行",
+            "business_type": "贷款",
+            "page": part,
+        }
+        details = [account]
+        if part > 1:
+            details.append(
+                {
+                    "account_id": f"A{part - 1}",
+                    "organization": "某银行",
+                    "business_type": "贷款",
+                    "page": part - 1,
+                }
+            )
+        return {
+            "report_meta": {"schema_version": "2.2"},
+            "personal_info": {"name": "张三"} if part == 1 else {},
+            "credit_summary": {},
+            "credit_details": details,
+            "recovery_records": [],
+            "guarantee_records": [],
+            "public_records": [],
+            "query_records": [],
+            "declarations": [],
+            "glossary": [],
+            "field_evidence": EVIDENCE if part == 1 else {},
+        }
+
+
+def _pages(count: int = 3) -> list[StoredPage]:
+    headings = ["报告头", "信贷交易信息明细", "查询记录"]
+    return [
+        StoredPage(
+            page=index + 1,
+            text=f"征信报告\n{headings[index]}\n" + "数据" * 2000,
+            source="text",
+            bbox=None,
+        )
+        for index in range(count)
+    ]
+
+
+def test_page_chunks_limits_without_overlap():
+    pages = _pages()
+    chunks = _page_chunks(pages, max_chars=5000)
+    assert [[page.page for page in chunk] for chunk in chunks] == [[1], [2], [3]]
+
+
+def test_split_context_chunks_by_page_markers():
+    context = "【第 1 页】\n" + "甲" * 2500 + "\n【第 2 页】\n" + "乙" * 2500
+    chunks = _split_context_chunks(context, max_chars=3000)
+    assert len(chunks) == 2
+    assert "甲" in chunks[0]
+    assert "【第 2 页】" in chunks[1]
+
+
+def test_merge_partials_prefers_first_header_and_dedupes_details():
+    first = {
+        "report_meta": {"report_id": "R1"},
+        "personal_info": {"name": "张三"},
+        "credit_details": [{"account_id": "A1", "organization": "某银行"}],
+    }
+    second = {
+        "report_meta": {"report_id": ""},
+        "personal_info": {"name": ""},
+        "credit_details": [
+            {"account_id": "A1", "organization": "某银行"},
+            {"account_id": "A2", "organization": "某银行"},
+        ],
+        "field_evidence": {"name": {"value": "张三", "page": 1}},
+    }
+    report, evidence = _merge_partials([first, second])
+    assert report["report_meta"]["report_id"] == "R1"
+    assert report["personal_info"]["name"] == "张三"
+    assert len(report["credit_details"]) == 2
+    assert evidence["name"]["value"] == "张三"
+
+
+def test_clean_report_removes_cross_category_records():
+    report = {
+        "guarantee_records": [
+            {"account_id": "A1", "credit_limit": 1000},
+            {"account_id": None, "account_status": "正常", "credit_limit": None},
+            {"organization": "某银行", "responsible_person_type": "保证"},
+        ],
+        "credit_details": [
+            {"responsible_party_type": "保证"},
+            {"account_id": "A2"},
+        ],
+    }
+    _clean_report(report)
+    assert len(report["guarantee_records"]) == 1
+    assert report["guarantee_records"][0]["responsible_party_type"] == "保证"
+    assert report["credit_details"] == [{"account_id": "A2"}]
+
+
+def test_benren_shengming_is_not_a_section_heading():
+    pages = [
+        StoredPage(
+            page=1,
+            text="二信息概要\n信贷账户数：15\n三信贷交易信息明细\n账户A\n本人声明\n账户B",
+            source="text",
+            bbox=None,
+        ),
+        StoredPage(page=2, text="查询记录\n查询机构A", source="text", bbox=None),
+    ]
+    blocks = split_sections(pages)
+    assert all(block.section != "声明与异议" for block in blocks)
+    assert any(
+        "账户B" in block.text and block.section == "信贷交易信息明细" for block in blocks
+    )
+
+
+def test_merge_partials_dedupes_records_with_alias_keys():
+    """分批时模型对同一担保/追偿记录会用不同字段名，去重后不能翻倍。"""
+    first = {
+        "guarantee_records": [
+            {
+                "organization": "某银行",
+                "business_type": "个人经营性贷款",
+                "open_date": "2020-05-15",
+                "responsibility_amount": 200000.0,
+                "responsible_party_type": "保证",
+                "contract_id": "C1",
+                "page": 10,
+            }
+        ],
+        "recovery_records": [
+            {
+                "organization": "某资产管理公司",
+                "business_type": "资产处置",
+                "original_creditor": "某银行",
+                "claim_amount": 50000.0,
+                "receive_date": "2024-11-09",
+                "page": 4,
+            }
+        ],
+    }
+    second = {
+        "guarantee_records": [
+            {
+                "organization": "某银行",
+                "business_type": "个人经营性贷款",
+                "open_date": "2020-05-15",
+                "responsibility_amount": 200000.0,
+                "responsible_party_type": "保证",
+                "guarantee_contract_id": "C1",
+                "page": 10,
+            }
+        ],
+        "recovery_records": [
+            {
+                "organization": "某资产管理公司",
+                "business_type": "资产处置",
+                "original_creditor": "某银行",
+                "claim_amount": 50000.0,
+                "claim_receipt_date": "2024-11-09",
+                "page": 4,
+            }
+        ],
+    }
+    report, _evidence = _merge_partials([first, second])
+    assert len(report["guarantee_records"]) == 1
+    assert len(report["recovery_records"]) == 1
+
+
+def test_declaration_blocks_use_real_page_and_skip_notes():
+    pages = [
+        StoredPage(
+            page=1,
+            text="异议标注\n添加日期\n职业信息正处在异议处理期。\n2025.05.12",
+            source="text",
+            bbox=None,
+        ),
+        StoredPage(
+            page=2,
+            text="本人声明\n添加日期\n逾期因出差造成。\n2021.03.01",
+            source="text",
+            bbox=None,
+        ),
+        StoredPage(
+            page=3,
+            text="报告说明\n16. 本人声明是信息主体对信用报告中的信息所附注的简要说明。",
+            source="text",
+            bbox=None,
+        ),
+    ]
+    snippets = _declaration_blocks(pages)
+    assert [block.page for block in snippets] == [1, 2]
+    assert all(block.section == "声明与异议" for block in snippets)
+    assert any("职业信息正处在异议处理期" in block.text for block in snippets)
+
+
+def test_reconcile_counts_uses_detail_lengths():
+    evidence = {"guarantee_count": {"value": 2, "page": None, "confidence": 0.8}}
+    report = {
+        "credit_details": [{"page": 4}, {"page": 5}],
+        "query_records": [{"page": 13}],
+        "guarantee_records": [{"page": 10}, {"page": 11}, {"page": 10}, {"page": 11}],
+    }
+    _reconcile_counts(evidence, report)
+    assert evidence["guarantee_count"]["value"] == 4
+    assert evidence["guarantee_count"]["page"] == 10
+    # 信贷账户数、查询条数不回填，避免掩盖明细漏抽
+    assert "credit_account_count" not in evidence
+    assert "query_record_count" not in evidence
+
+
+def test_extract_report_batches_large_report(monkeypatch):
+    monkeypatch.setattr(extract_mod, "_MAX_CALL_CHARS", 5000)
+    monkeypatch.setattr(extract_mod, "_BATCH_CALL_CHARS", 3000)
+    llm = BatchLLM()
+    report, fields, warnings, blocks = extract_report(llm, _pages())
+    assert len(llm.calls) >= 3
+    ids = {item["account_id"] for item in report["credit_details"]}
+    assert {"A1", "A2", "A3"}.issubset(ids)
+    assert report["personal_info"]["name"] == "张三"
+    assert set(fields) == set(EVIDENCE)
+    assert blocks
+
+
+def test_extract_from_context_batches(monkeypatch):
+    monkeypatch.setattr(extract_mod, "_BATCH_CALL_CHARS", 3000)
+    context = "\n\n".join(
+        f"【第 {page} 页】\n" + "征信数据" * 800 for page in (1, 2, 3)
+    )
+    llm = BatchLLM()
+    report, fields, warnings = extract_report_from_context(llm, context, 3)
+    assert len(llm.calls) >= 2
+    assert report["credit_details"]
+    assert set(fields) == set(EVIDENCE)
+
+
+def test_usage_totals_accumulate():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+            },
+        )
+
+    client = DeepSeekClient(
+        "key",
+        "https://example.com",
+        "deepseek-flash",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert client.complete_json("s", "u") == {"ok": True}
+    assert client.complete_json("s", "u") == {"ok": True}
+    assert client.usage_totals["prompt_tokens"] == 20
+    assert client.usage_totals["completion_tokens"] == 4
+    assert client.last_usage["prompt_tokens"] == 10

@@ -87,7 +87,7 @@ def main() -> int:
                 item.get("status"),
                 item.get("confidence"),
             )
-        usage = getattr(client, "last_usage", None)
+        usage = getattr(client, "usage_totals", None) or getattr(client, "last_usage", None)
 
     if args.docs_out:
         docs = {

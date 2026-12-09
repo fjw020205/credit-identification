@@ -11,9 +11,10 @@ import logging
 from .chunks import list_chunks
 from .config import Settings
 from .embeddings import Embedder
-from .extract import extract_report_from_context
+from .errors import ApiError
+from .extract import extract_report
 from .llm import LLMClient
-from .pages import list_pages
+from .pages import StoredPage, list_pages
 from .search import search_job
 
 logger = logging.getLogger(__name__)
@@ -78,4 +79,13 @@ def extract_from_vector(
 ) -> tuple[dict, dict[str, dict], list[str]]:
     context = build_context(conn, job_id, cfg, embedder)
     logger.info("任务 %s 向量库上下文 %d 字", job_id, len(context))
-    return extract_report_from_context(client, context, page_count)
+    if len(context.strip()) < 500:
+        raise ApiError("NO_CONTENT", "向量库检索结果为空，无法抽取")
+    # 检索仍作为内容门禁；抽取按板块分批，避免同一页在多个批次重复计数。
+    rows = list_pages(conn, job_id)
+    pages = [
+        StoredPage(page=row["page"], text=row["text"], source=row["source"], bbox=None)
+        for row in rows
+    ]
+    report, fields, warnings, _blocks = extract_report(client, pages)
+    return report, fields, warnings
