@@ -67,6 +67,7 @@ cd middle-platform\recognition-api
 - 检索：页内约 300 字子块入 FAISS/BGE 向量库，命中后同时返回整页 `parent_text`；向量不可用自动降级 BM25。
 - 向量模型必须预先下载到本地目录（当前 `middle-platform/data/models/bge-small-zh-v1.5`），路径写进 `.env` 的 `EMBEDDING_MODEL`；**请求期不联网下载**，模型没落盘就只用 BM25。
 - 密钥（DeepSeek、百度 OCR）只放 `recognition-api/.env`，不写进文档、不进日志。
+- 扫描件 OCR 用百度高精度含位置版（`accurate`）：按坐标把同一水平行的单元格合并（列间距大用 `|`），表格行不会再被拆成一行一个单元格；该版本配额低于基础版，批量测试前先看额度。
 
 ## 征信识别 H5（第 3 轮）
 

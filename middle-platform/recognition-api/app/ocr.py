@@ -24,7 +24,7 @@ from .errors import ApiError
 logger = logging.getLogger(__name__)
 
 _BAIDU_TOKEN_URL = "https://aip.baidubce.com/oauth/2.0/token"
-_BAIDU_OCR_URL = "https://aip.baidubce.com/rest/2.0/ocr/v1/accurate_basic"
+_BAIDU_OCR_URL = "https://aip.baidubce.com/rest/2.0/ocr/v1/accurate"
 _RENDER_DPI = 200
 _TIMEOUT_SECONDS = 30.0
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -38,6 +38,72 @@ class OCRProvider(Protocol):
     name: str
 
     def ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]: ...
+
+
+def _layout_text(blocks: list[dict]) -> str:
+    """把 OCR 的逐行结果按坐标还原成阅读顺序。
+
+    同一水平行的多个单元格用 " | " 分隔，列间距小的片段用空格连接；
+    这样表格行不会被拆成一行一个单元格。
+    """
+    items: list[tuple[float, float, float, float, str]] = []
+    for block in blocks:
+        text = str(block.get("words") or "").strip()
+        location = block.get("location") or {}
+        if not text:
+            continue
+        items.append(
+            (
+                float(location.get("top") or 0),
+                float(location.get("left") or 0),
+                float(location.get("width") or 0),
+                float(location.get("height") or 0),
+                text,
+            )
+        )
+    if not items:
+        return ""
+
+    # 没有坐标信息时保持原顺序，避免把两行正文误并成一行
+    has_coords = all(
+        (block.get("location") or {}).get("top") is not None
+        and (block.get("location") or {}).get("left") is not None
+        for block in blocks
+        if str(block.get("words") or "").strip()
+    )
+    if not has_coords:
+        return "\n".join(item[4] for item in items)
+
+    heights = sorted(height for _top, _left, _width, height, _text in items if height > 0)
+    tolerance = max(6.0, (heights[len(heights) // 2] if heights else 12.0) * 0.6)
+
+    items.sort(key=lambda item: (item[0], item[1]))
+    rows: list[dict] = []
+    for top, left, width, height, text in items:
+        center = top + height / 2
+        cell = {"left": left, "right": left + width, "height": height, "text": text}
+        if rows and abs(center - rows[-1]["center"]) <= tolerance:
+            row = rows[-1]
+            row["cells"].append(cell)
+            row["center"] = (row["center"] * (len(row["cells"]) - 1) + center) / len(
+                row["cells"]
+            )
+        else:
+            rows.append({"center": center, "cells": [cell]})
+
+    lines: list[str] = []
+    for row in rows:
+        cells = sorted(row["cells"], key=lambda cell: cell["left"])
+        parts: list[str] = []
+        previous_right: float | None = None
+        for cell in cells:
+            if previous_right is not None:
+                gap = cell["left"] - previous_right
+                parts.append(" | " if gap > max(8.0, cell["height"] * 0.8) else " ")
+            parts.append(cell["text"])
+            previous_right = max(previous_right or 0.0, cell["right"])
+        lines.append("".join(parts).strip())
+    return "\n".join(line for line in lines if line)
 
 
 class BaiduOCRProvider:
@@ -189,7 +255,7 @@ class BaiduOCRProvider:
                 raise ApiError("OCR_FAILED", f"百度 OCR 返回错误 {error_code}")
 
             words = data.get("words_result") or []
-            return "\n".join(item.get("words", "") for item in words).strip()
+            return _layout_text(words).strip()
 
         raise ApiError("OCR_FAILED", "百度 OCR 请求失败或超时") from last_error
 
