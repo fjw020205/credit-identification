@@ -54,13 +54,13 @@ flowchart LR
   API --> MOD
   MOD --> DB
   MOD --> RD
-  MOD -->|HTTP 调中台| C
+  MOD -->|HTTP 调中台| PARSE
   MOD --> PAY
   MOD --> SMS
-  C --> STO
-  C --> STORE
   PARSE --> OCR --> EXT --> CHK --> EXP
-  C --> IDX
+  PARSE --> STORE
+  PARSE --> STO
+  CHK --> IDX
   UI --> LG
   LG -->|检索工具| IDX
 ```
