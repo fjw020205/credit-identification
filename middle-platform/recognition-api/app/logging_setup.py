@@ -14,12 +14,15 @@ from pathlib import Path
 ID_CARD_RE = re.compile(r"(?<!\d)(\d{6})(\d{8})(\d{3}[\dXx])(?![\dXx])")
 # 11 位手机号：保留前 3 位和后 4 位
 PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d)(\d{4})(\d{4})(?!\d)")
+# 16–19 位银行卡号：保留前 4 位和后 4 位；已打码的串（含 *）不再重复处理
+BANK_CARD_RE = re.compile(r"(?<![\d*])(\d{4})(\d{8,11})(\d{4})(?!\d)")
 
 
 def mask_text(text: str) -> str:
-    """把文本中的完整证件号、手机号替换为脱敏形式。"""
+    """把文本中的完整证件号、手机号、卡号替换为脱敏形式。"""
     text = ID_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(3)}", text)
     text = PHONE_RE.sub(lambda m: f"{m.group(1)}****{m.group(3)}", text)
+    text = BANK_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(3)}", text)
     return text
 
 

@@ -112,6 +112,7 @@ def export_report(
         for item in reports.list_fields(conn, job_id):
             key = item.pop("field_key")
             fields[key] = item
+        summary = json.loads(row["summary"] or "{}")
         jobs.add_audit(
             conn,
             job_id=job_id,
@@ -119,7 +120,13 @@ def export_report(
             action="export_pdf",
             ip=request.client.host if request.client else None,
         )
-        pdf = export_pdf(job_id, fields, build_risk(fields))
+        pdf = export_pdf(
+            job_id,
+            fields,
+            build_risk(fields),
+            report=summary.get("report"),
+            warnings=summary.get("warnings"),
+        )
     return Response(
         content=pdf,
         media_type="application/pdf",

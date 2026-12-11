@@ -7,6 +7,7 @@
 import pymupdf
 
 from .jobs import now_iso
+from .logging_setup import mask_text
 
 DISCLAIMER = "本解读由规则自动生成，仅供参考，不构成信贷建议。"
 
@@ -25,9 +26,83 @@ CORE_FIELDS: tuple[tuple[str, str], ...] = (
 
 STATUS_LABELS = {"ok": "正常", "uncertain": "需复核", "missing": "未识别"}
 
+# 明细板块顺序与页面一致；报告里没有的板块不输出
+SECTION_DEFS: tuple[tuple[str, str], ...] = (
+    ("report_meta", "报告信息"),
+    ("personal_info", "个人信息"),
+    ("credit_summary", "信贷汇总"),
+    ("credit_details", "信贷明细"),
+    ("recovery_records", "追偿记录"),
+    ("guarantee_records", "担保记录"),
+    ("public_records", "公共记录"),
+    ("query_records", "查询记录"),
+    ("declarations", "声明与异议"),
+    ("glossary", "术语表"),
+)
+
+LABELS = {
+    "organization": "机构",
+    "business_type": "业务类型",
+    "account_id": "账户标识",
+    "currency": "币种",
+    "credit_limit": "授信额度",
+    "shared_credit_limit": "共享额度",
+    "balance": "余额",
+    "monthly_payment": "月还款额",
+    "account_status": "账户状态",
+    "open_date": "开户日期",
+    "end_date": "到期日期",
+    "repayment_method": "还款方式",
+    "guarantee_type": "担保方式",
+    "five_level_classification": "五级分类",
+    "overdue_periods": "逾期期数",
+    "overdue_amount": "逾期金额",
+    "special_transactions": "特殊交易",
+    "repayment_status_raw": "还款状态",
+    "claim_receive_date": "债权接收日期",
+    "original_creditor": "原债权人",
+    "original_business_type": "原业务类型",
+    "claim_amount": "债权金额",
+    "repayment_status_at_transfer": "转让时还款状态",
+    "last_repayment_date": "最近还款日期",
+    "responsible_party_type": "责任类型",
+    "responsibility_amount": "责任金额",
+    "overdue_months": "逾期月数",
+    "date": "日期",
+    "institution": "机构",
+    "reason": "原因",
+    "type": "类型",
+    "term": "术语",
+    "definition": "释义",
+    "content": "内容",
+    "report_id": "报告编号",
+    "query_time": "查询时间",
+    "subject_name": "主体姓名",
+    "id_type": "证件类型",
+    "id_number": "证件号码",
+    "query_org": "查询机构",
+    "query_reason": "查询原因",
+    "schema_version": "Schema 版本",
+    "overall_confidence": "整体置信度",
+    "name": "姓名",
+    "gender": "性别",
+    "birth_date": "出生日期",
+    "marital_status": "婚姻状况",
+    "education": "学历",
+    "address": "地址",
+    "phone": "手机号",
+    "loan_count": "贷款账户数",
+    "credit_card_count": "信用卡账户数",
+    "overdue_count": "逾期账户数",
+    "total_debt_amount": "负债总额",
+}
+
+ORDINALS = "一二三四五六七八九十"
+
 _PAGE_WIDTH = 595
 _PAGE_HEIGHT = 842
 _MARGIN = 50
+_FOOTER = "本文件由系统自动生成，字段与页码以原始报告为准；不含报告原文与 OCR 逐行文本。"
 
 
 def _number(value) -> float | None:
@@ -101,7 +176,7 @@ def build_risk(fields: dict[str, dict]) -> dict:
 
 
 class _Writer:
-    """逐行写入 A4；超出页面自动换页。"""
+    """逐行写入 A4；超出页面自动换页，写完再补页脚页码。"""
 
     def __init__(self) -> None:
         self.doc = pymupdf.open()
@@ -112,13 +187,18 @@ class _Writer:
         self.page = self.doc.new_page(width=_PAGE_WIDTH, height=_PAGE_HEIGHT)
         self.y = _MARGIN
 
+    def ensure(self, height: int) -> None:
+        if self.page is None or self.y + height > _PAGE_HEIGHT - _MARGIN:
+            self.new_page()
+
     def line(self, text: str, *, size: int = 11, gap: int = 6) -> None:
         if self.page is None:
             self.new_page()
         if self.y + size + gap > _PAGE_HEIGHT - _MARGIN:
             self.new_page()
+        # 出口统一打码：证件号、手机号、卡号不落进导出文件
         self.page.insert_text(
-            (_MARGIN, self.y), text, fontname="china-s", fontsize=size
+            (_MARGIN, self.y), mask_text(text), fontname="china-s", fontsize=size
         )
         self.y += size + gap
 
@@ -128,37 +208,151 @@ class _Writer:
             text = text[width:]
         self.line(text, size=size)
 
+    def footers(self) -> None:
+        total = self.doc.page_count
+        for index, page in enumerate(self.doc, start=1):
+            page.insert_text(
+                (_MARGIN, _PAGE_HEIGHT - 30),
+                f"第 {index} / {total} 页 · {_FOOTER}",
+                fontname="china-s",
+                fontsize=8,
+            )
 
-def export_pdf(job_id: str, fields: dict[str, dict], risk: dict) -> bytes:
-    """生成不嵌原文的结果 PDF：核心字段 + 页码 + 状态 + 风险解读 + 免责声明。"""
+
+def _value_text(value) -> str:
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (list, tuple)):
+        return "、".join(_value_text(item) for item in value) if value else "—"
+    if isinstance(value, dict):
+        return "；".join(f"{k}={_value_text(v)}" for k, v in value.items()) or "—"
+    return str(value)
+
+
+def _rows_of(item: dict) -> tuple[object, list[tuple[str, str]]]:
+    """把一条明细拆成（页码, 键值行）；其余字段按原顺序保留中文标签。"""
+    page = item.get("page")
+    rows = [
+        (LABELS.get(key, key), _value_text(value))
+        for key, value in item.items()
+        if key != "page" and value not in (None, "", [], {})
+    ]
+    return page, rows
+
+
+def _has_detail(data) -> bool:
+    if data is None:
+        return False
+    if isinstance(data, (list, tuple)):
+        return any(_has_detail(item) for item in data)
+    if isinstance(data, dict):
+        return bool(data)
+    return data != ""
+
+
+def _write_detail(writer: _Writer, data) -> None:
+    """写一个板块的明细：对象逐行、列表逐条带页码。"""
+    if isinstance(data, dict):
+        page, rows = _rows_of(data)
+        for label, text in rows:
+            writer.wrap(f"  {label}：{text}", size=10, width=40)
+        if page:
+            writer.wrap(f"  页码：第 {page} 页", size=10, width=40)
+        return
+
+    if isinstance(data, (list, tuple)):
+        for index, item in enumerate(data, start=1):
+            if isinstance(item, dict):
+                page, rows = _rows_of(item)
+                if not rows and not page:
+                    continue
+                suffix = f"（第 {page} 页）" if page else ""
+                writer.ensure(40)
+                writer.line(f"  第 {index} 条{suffix}", size=10, gap=4)
+                for label, text in rows:
+                    writer.wrap(f"    {label}：{text}", size=10, width=38)
+            else:
+                writer.wrap(f"  · {_value_text(item)}", size=10, width=40)
+        return
+
+    writer.wrap(f"  {_value_text(data)}", size=10, width=40)
+
+
+def export_pdf(
+    job_id: str,
+    fields: dict[str, dict],
+    risk: dict,
+    report: dict | None = None,
+    warnings: list[str] | None = None,
+) -> bytes:
+    """生成不嵌原文的结果 PDF：核心字段、复核项、解读、明细板块、页码、免责声明。"""
     writer = _Writer()
     writer.new_page()
     writer.line("征信报告识别结果", size=18, gap=12)
     writer.line(f"任务号：{job_id}", size=10, gap=4)
     writer.line(f"生成时间：{risk.get('generated_at', '')}", size=10, gap=10)
 
-    writer.line("一、核心字段", size=14, gap=8)
+    ordinal_index = 0
+
+    def section_title(title: str) -> None:
+        nonlocal ordinal_index
+        ordinal_index += 1
+        writer.ensure(48)
+        writer.y += 6
+        writer.line(f"{ORDINALS[ordinal_index - 1]}、{title}", size=14, gap=8)
+
+    section_title("核心字段")
     for key, label in CORE_FIELDS:
         item = fields.get(key) or {}
-        value = item.get("value")
-        value_text = "—" if value in (None, "") else str(value)
         status = STATUS_LABELS.get(
             str(item.get("status") or "missing"), str(item.get("status") or "")
         )
         page = item.get("page")
         suffix = f"（第 {page} 页，{status}）" if page else f"（{status}）"
-        writer.wrap(f"{label}：{value_text}{suffix}")
+        writer.wrap(f"{label}：{_value_text(item.get('value'))}{suffix}")
 
-    writer.y += 6
-    writer.line("二、风险解读", size=14, gap=8)
+    review = [
+        (label, fields.get(key) or {})
+        for key, label in CORE_FIELDS
+        if str((fields.get(key) or {}).get("status") or "missing")
+        in ("uncertain", "missing")
+    ]
+    if review:
+        section_title("需人工复核")
+        for label, item in review:
+            status = STATUS_LABELS.get(
+                str(item.get("status") or "missing"), str(item.get("status") or "")
+            )
+            writer.wrap(f"{label}：{_value_text(item.get('value'))}（{status}）")
+
+    section_title("风险解读")
     for point in risk.get("points", []):
         writer.wrap(f"· {point}")
 
-    writer.y += 6
-    writer.line("三、免责声明", size=14, gap=8)
+    if warnings:
+        section_title("识别提示")
+        for warn in warnings:
+            writer.wrap(f"· {warn}")
+
+    summary = report or {}
+    present = [
+        (key, title) for key, title in SECTION_DEFS if _has_detail(summary.get(key))
+    ]
+    if present:
+        section_title("报告明细")
+        for number, (key, title) in enumerate(present, start=1):
+            writer.ensure(40)
+            writer.line(f"{number}. {title}", size=12, gap=6)
+            _write_detail(writer, summary.get(key))
+
+    section_title("免责声明")
     writer.wrap(str(risk.get("disclaimer") or DISCLAIMER), size=10, width=42)
     writer.wrap("本报告由系统自动生成，字段与页码以原始报告为准。", size=10, width=42)
 
+    writer.footers()
     data = writer.doc.tobytes()
     writer.doc.close()
     return data
+

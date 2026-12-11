@@ -14,6 +14,14 @@ def test_mask_phone():
     assert mask_text("手机 13812345678") == "手机 138****5678"
 
 
+def test_mask_bank_card_numbers():
+    # 16–19 位银行卡号：保留前 4 后 4
+    assert mask_text("卡号 6222021234567890123") == "卡号 6222********0123"
+    assert mask_text("卡号 6222021234567890") == "卡号 6222********7890"
+    # 已脱敏的串不再重复处理
+    assert mask_text("卡号 6222********0123") == "卡号 6222********0123"
+
+
 def test_mask_multiple_and_plain_text():
     text = "110101199001011234 / 13900001111"
     assert mask_text(text) == "110101********1234 / 139****1111"

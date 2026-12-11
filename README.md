@@ -1,6 +1,6 @@
 # 二代征信报告识别（CRMEB 壳 + Deep Agents 中台）
 
-当前版本 **v0.3.8**（第 11 轮收尾）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出摘要 → 次数包/模拟支付”。卡上线的欠债只剩两条：微信隐私授权弹窗（#41）、备案 HTTPS 域名与合法域名（#20）；真机预览仍需人工扫码（#21）。
+当前版本 **v0.3.9**（第 12 轮）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权弹窗、导出完整报告。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；真机预览仍需人工扫码（#21）。
 
 ## 怎么跑起来
 
@@ -73,8 +73,12 @@ cd middle-platform\recognition-api
 ## 征信识别 H5（第 3 轮）
 
 ```powershell
-# 建表（幂等，首次或换库后执行）
+# 建表 / 升级（幂等；带版本表 eb_credit_recognition_schema，迁移 001=6 张表+种子、002=复核四列）
 tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php
+# 看已应用版本
+tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php --status
+# 回滚到指定版本（不带 --yes 只打印将执行的语句，不改库）
+tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php --rollback=002
 ```
 
 - 配置：`crmeb-v8/backend/.env` 的 `[RECOGNITION]`（`BASE_URL` 默认 `http://127.0.0.1:8021`、`API_KEY` 可空、`USER_PREFIX`）。
@@ -82,7 +86,7 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 接口：`/api/v2/credit/upload|job/{id}|report/{id}|quota`，壳只通过 HTTP 调中台，核心目录零改动。
 - 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣；次数为 0 时可在 H5 购买次数包（演示支付）。
 - 删除：`DELETE /api/v2/credit/report/{job_id}`，删除本人报告；处理中不可删。
-- 导出：`GET /api/v2/credit/export/{job_id}` 返回 **1 页摘要 PDF**（核心字段 + 风险解读 + 免责声明），不含明细与 OCR 原文；报告响应含 `risk` 风险解读。完整导出列为优化 #42。
+- 导出：`GET /api/v2/credit/export/{job_id}` 返回**完整结果 PDF**（核心字段带页码与状态、需复核项、风险解读、识别提示、10 个明细板块逐条带页码、免责声明、每页页脚“第 X / Y 页”）；全程脱敏（证件号/手机号/卡号），**不含报告原文与 OCR 逐行**。
 - 失败重试：同一失败文件再次上传会重置原任务并重跑，不再被哈希幂等挡住。
 - 验收：`验证记录.md` S68–S77、第 4 轮 S79 起。
 
@@ -97,7 +101,7 @@ npm run build:mp-weixin
 - appid：`manifest.json` 的 `mp-weixin.appid` 已填 `wx981b086f407a0b19`，编译进 `project.config.json`；换项目时改这里并重新编译。
 - 本地开发：开发者工具 → 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」，即可直接请求 `http://127.0.0.1:8011`，不需要备案域名。
 - 真机预览：手机打开预览版 → 右上角菜单 → 开发调试 → 开启调试模式，同样跳过域名校验。
-- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”，并通过审核；否则 `chooseMessageFile` 返回 `fail api scope is not declared`。演示构建在 `manifest.json` 里把 `__usePrivacyCheck__` 设为 `false` 绕过，**发布前必须改回 `true`，并把 CRMEB 自带的 `components/privacyAgreementPopup` 接到征信上传页**（目前只接在登录/绑手机页，欠债 #41）。
+- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”并通过审核（**本项目已完成**）。上传页已注册 `wx.onNeedPrivacyAuthorization` 并渲染自定义弹窗（含指引名称与“同意并继续”，按钮为 `open-type="agreePrivacyAuthorization"`、`id="agree-btn"`），`manifest.json` 的 `__usePrivacyCheck__` 为 `true`；同意前不会调用文件选择。仅剩真机点一次确认（欠债 #21）。
 - 真机联网前提：手机与电脑同一 Wi-Fi；把 `.env.development` 的 `UNI_APP_API_URL` 改成 `http://<电脑局域网 IP>:8011`（`localhost` 在手机上指向手机自己）；Windows 防火墙需放行 8011。
 - 生产配置（上线前必须，演示阶段不需要）：
 
@@ -114,7 +118,7 @@ npm run build:mp-weixin
 ## 中台新增接口（第 4 轮）
 
 - `DELETE /v1/reports/{job_id}`：删除原文、结果、索引与关联样本，留审计，返回 204。
-- `GET /v1/reports/{job_id}/export.pdf`：导出 PDF（核心字段 + 页码 + 状态 + 风险解读 + 免责声明）。
+- `GET /v1/reports/{job_id}/export.pdf`：导出完整结果 PDF（核心字段带页码与状态、需复核项、风险解读、识别提示、10 个明细板块逐条带页码、免责声明、页脚页码）；全部经 `mask_text` 打码，不含报告原文与 OCR 逐行。
 - `GET /v1/reports/{job_id}`：响应新增 `risk: {points, disclaimer, generated_at}`。
 
 ## 抽取分批与 completion 上限（第 7 轮）
@@ -139,7 +143,7 @@ npm run build:mp-weixin
 - 信贷明细按 19 个键横向滚动展示；术语表、查询记录等按表格展示。
 - “原文按页”调用 `GET /api/v2/credit/blocks/{job_id}`，按页聚合 words，共 15 页可翻页。
 - 小程序端：`cd crmeb-v8\frontend\uni-app; npm run build:mp-weixin`，产物在 `dist\build\mp-weixin`；开发调试用 `npm run dev:mp-weixin`，产物在 `dist\dev\mp-weixin`。
-- 小程序 appid 已配置；合法域名与隐私弹窗仍属上线前配置（见欠债 #20、#41）。
+- 小程序 appid 已配置；合法域名属上线前配置（欠债 #20）；隐私弹窗已在第 12 轮接上（`__usePrivacyCheck__: true`）。
 
 ## 聊天 PII 打码（第 5 轮）
 
@@ -186,6 +190,11 @@ npm run build:mp-weixin
    `cd middle-platform\recognition-api; .\.venv\Scripts\python.exe evaluation\run_benchmark.py --benchmark evaluation\benchmark.json`
    3 份样本（1 份脱敏真实 + 2 份合成），全部 PASS 才算通过；页数、`mode`、字段值、明细条数任一不符即退出 1。
    脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 按 `.gitignore` 只留本地、不入库；全新克隆只能跑 2 个合成样本，3/3 需本机保留该 PDF。
+7. 中台单测：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m pytest -q`（118 条；导出与打码用例在 `tests/test_export_pdf.py`、`tests/test_masking.py`）。
+8. 壳侧验收脚本：
+   - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（支付/短信 14 项）
+   - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_admin_permission.php`（无权限管理员 5 项，脚本自建临时账号并清理）
+   - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php --status`（看迁移版本；`--rollback=002` 不带 `--yes` 只打印）
 
 ## 运维：备份、巡检、日志（第 9 轮）
 
@@ -206,7 +215,7 @@ npm run build:mp-weixin
 1. MySQL `sql_mode` 被改回严格模式 → 建表报 `Invalid default value for 'add_time'`。
 2. Redis 没启动 → 页面显示“缓存服务不可用，请稍后重试”和“重新连接”，接口返回 503；`/health.php` 也会返回 503。
 3. 前端目录是 `frontend/admin`、`frontend/uni-app`，不是 `admin` / `view`。
-4. 改了中台代码没重启 8021 → 仍按旧逻辑抽取（表现为只调用一次模型、结果与分批预期不符）。
+4. 改了中台代码没重启 8021 → 仍按旧逻辑抽取（表现为只调用一次模型、结果与分批预期不符）；导出类改动同样会沿用旧格式（第 12 轮踩过，见 `problem.md` P77）。
 5. `backend/.env` 被覆盖或数据库密码变更 → 登录与接口 500。
 6. 端口 8011 / 1619 / 8080 / 3000 / 2024 被占用 → 启动失败；5173–5175 在本机会报 `EACCES`，直接用 8080。
 7. 中台 UI 用 `127.0.0.1` 访问可能触发 Next dev 跨域拦截；优先用 `http://localhost:3000`。
