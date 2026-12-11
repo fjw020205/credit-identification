@@ -25,3 +25,6 @@ tools/composer.phar
 # 本地调试产物
 edge-console.log
 ui-dom.html
+
+# 个人演讲/复盘稿：只留本地，不入仓库
+docs/面试演讲词.md
