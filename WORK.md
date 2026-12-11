@@ -33,7 +33,7 @@
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（118 条通过）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（120 条通过）。
   - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
   - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
@@ -48,7 +48,7 @@
 - 向量模型（启用）：`BAAI/bge-small-zh-v1.5`（512 维，24M 参数，CPU 推理），权重在 `middle-platform/data/models/bge-small-zh-v1.5`（已 gitignore），`.env` 的 `EMBEDDING_MODEL` 指向该**本地目录**。只加载本地权重，请求期不联网下载；目录不存在时自动降级 BM25。来源：ModelScope（hf-mirror 实测约 160KB/s，ModelScope 约 1.5MB/s）。
 - 旧任务（第 2 轮之前建的任务）`chunks` 没有向量、也没有 `.faiss`，检索默认走 BM25；有 `reports` 的旧任务可用 `python scripts/backfill_units.py [--job-id j_xxx]` 补结构化单元并重建整任务索引，不重跑模型。
 - 日志：`httpx` / `httpcore` 日志级别固定 WARNING，避免百度 OCR 的 `access_token` 随完整 URL 落盘（P29）。
-- 板块标签已知问题：公开样本第 6 页表格里的“本人声明”被当成板块标题，导致第 6–11 页子块的 `section` 标成“声明与异议”（只影响标签，不影响检索命中和 `parent_text`）；不卡上线，未列入欠债表，需要时再开优化项。
+- 板块标签（v0.3.10 复核）：`sections.py` 的标题词只有“声明与异议”，表格里的“本人声明/异议标注”不再被当标题；用公开脱敏样本重跑 `split_sections` 无“声明与异议”误标，并新增回归用例 `test_table_declaration_is_not_treated_as_heading`（把两个词加回标题词表时该用例会变红，反向验证过）。
 - RAG 已集成（卡 6）：页内 300 字子块写 `chunks`（父块=整页 `pages.text`）；嵌入器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码、子块 `text` 与整页 `parent_text`；向量模型未安装时自动降级 BM25。
 - 抽取也走向量库（S64）：索引建好后由 `rag_extract.build_context` 按块总数检索、按页去重拼上下文，再交模型出报告，`reports.summary.mode=rag`；索引不可用或上下文不足时自动回退全文抽取。开关 `RETRIEVAL_EXTRACT`（默认 true）。
 - Agent（卡 7）：`deepagent-backend/agent.py` 只加载问答提示词 `prompts/agent_chat_system_prompt.md`（抽取用长提示词仍供 recognition-api 使用）；工具为 `get_job_status`、`get_report_fields`、`get_report_details`（Schema 2.2 全量明细，S60）、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。Deep Agents 内置文件/子 Agent 工具通过 HarnessProfile 排除，仅保留 6 个业务工具。
@@ -84,7 +84,7 @@
 - 第 1 轮壳已跑通：后端 8011、管理端 1619、H5 8080 同时在线；全量重启后三端仍返回 200。
 - 收尾复跑：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
 - 第一轮已关轮：遗漏项已于 逐条核对归档（见 `spec.md`）；根仓库同日建仓并打 tag `v0.2.0`。
-- 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`，当前 tag `v0.3.9`（第 12 轮收尾）；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
+- 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`，当前 tag `v0.3.10`（第 12 轮收尾补丁）；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
 - 管理端登录成功，进入 `/admin/index`；H5 首页跳转 `/pages/index/index`，主要接口无 500。
 - 登录页窄屏修复：断点 768→1200；814px 下 swiper 隐藏、卡片居中、无横向溢出、logo 正常；宽屏仍保留 swiper。
 - 管理端 30 秒超时已修复：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。
@@ -143,10 +143,20 @@
 - 权限矩阵：`docs/权限矩阵.md` 覆盖 19 个接口；新增 `scripts/verify_admin_permission.php`，自建无权限角色与临时账号直调三个管理端接口，**实测结果是 `status:400 / 暂无权限`（不是 403，`AuthException` 无 code 时全局按 400 返回）**，5/5 通过并自动清理临时数据。
 - 隐私弹窗：`manifest.json` 的 `__usePrivacyCheck__` 改回 `true`；上传页注册 `wx.onNeedPrivacyAuthorization` 并渲染自定义弹窗（含指引名称、`open-type="agreePrivacyAuthorization"`、`id="agree-btn"`、同意后 `resolve({buttonId,event})`），`onUnload` 注销回调；`npm run build:mp-weixin` 通过，wxml 含弹窗节点。
 - 导出 PDF：`export_pdf` 由 1 页摘要改为完整版——核心字段（页码 + 状态）、需复核项、风险解读、识别提示、10 个明细板块（逐条带页码）、免责声明、每页页脚“第 X / Y 页”；**写文字出口统一走 `mask_text`**（新增 16–19 位卡号规则），不含报告原文与 OCR 逐行。
-- 测试：recognition-api 118 passed（新增 7 条导出用例 + 1 条卡号打码）；deepagent-backend 8 passed；`verify_billing.php` 14/14；`verify_admin_permission.php` 5/5；`run_benchmark.py` 3/3 PASS。
+- 测试：recognition-api 120 passed（新增 7 条导出用例 + 1 条卡号打码）；deepagent-backend 8 passed；`verify_billing.php` 14/14；`verify_admin_permission.php` 5/5；`run_benchmark.py` 3/3 PASS。
 - 真实服务点验：重启 8021 后导出合成样本，2 页、含“报告明细”“第 4 页”“第 13 页”与页脚，证件号显示为 `110105********002X`。
 - 未验证：隐私弹窗的真机点击（需人工扫码，欠债 #21）。
-- 操作注意：**改完 recognition-api 代码必须重启 8021**，否则导出仍是旧格式（本轮踩过，见 `problem.md` P75）。
+- 操作注意：**改完 recognition-api 代码必须重启 8021**，否则导出仍是旧格式（本轮踩过，见 `problem.md` P77）。
+
+### 第 12 轮收尾补丁（v0.3.10）
+
+- 导出页脚加**导出流水号 + 导出时间**（流水号即 `audit` 自增 id，可回查谁在何时导出），并把“不含原文与 OCR 逐行”的说明移到正文末尾；`add_audit` 改为返回流水号。
+- 板块标签复核：公开脱敏样本无“本人声明/异议标注”误标，补回归用例并做反向验证（把两个词加回标题词表 → 用例变红）。
+- H5 浏览器实测：登录 → 上传页载入示例报告 → 导出 PDF（200、无报错）→ 次数包获取验证码（演示固定 123456）→ 下单 → 模拟支付 → 退款；状态 待支付/支付中 → 已支付 → 已退款，次数 1 → 6 → 1（买的是 5 次套餐）。
+- 修 H5 开发辅助：示例报告改走同源 `/static/credit_sample.pdf`（后端静态资源不带 CORS 头，跨源下载会被浏览器拦），小程序端仍用 `HTTP_REQUEST_URL`；`.env.development` 入库值改回 `http://localhost:8011`，真机联调临时改局域网 IP、不提交。
+- 工作区噪音清理：`backend/public/assets`、`vendor`、`public/index.html`、admin `package-lock.json` 恢复为已提交版本，构建产物孤儿文件清掉；两个测试文件的纯换行差异也恢复。
+- 仍未验证：真机隐私弹窗点击（需人工扫码，欠债 #21）。
+- 演示数据变更：H5 联调期间把 uid=1 的次数余额重置为 1（原值未知），密码测试后已还原原哈希。
 
 
 

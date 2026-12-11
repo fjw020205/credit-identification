@@ -102,7 +102,7 @@ ORDINALS = "一二三四五六七八九十"
 _PAGE_WIDTH = 595
 _PAGE_HEIGHT = 842
 _MARGIN = 50
-_FOOTER = "本文件由系统自动生成，字段与页码以原始报告为准；不含报告原文与 OCR 逐行文本。"
+_FOOTER_NOTE = "本文件不含报告原文与 OCR 逐行文本；导出流水号可在审计中查证操作人与时间。"
 
 
 def _number(value) -> float | None:
@@ -208,12 +208,16 @@ class _Writer:
             text = text[width:]
         self.line(text, size=size)
 
-    def footers(self) -> None:
+    def footers(self, serial: str | None = None, exported_at: str = "") -> None:
         total = self.doc.page_count
+        stamp = exported_at[:16].replace("T", " ")
         for index, page in enumerate(self.doc, start=1):
+            tail = f" · 导出流水 {serial}" if serial else ""
+            if stamp:
+                tail += f" · 导出时间 {stamp}"
             page.insert_text(
                 (_MARGIN, _PAGE_HEIGHT - 30),
-                f"第 {index} / {total} 页 · {_FOOTER}",
+                f"第 {index} / {total} 页{tail}",
                 fontname="china-s",
                 fontsize=8,
             )
@@ -286,6 +290,7 @@ def export_pdf(
     risk: dict,
     report: dict | None = None,
     warnings: list[str] | None = None,
+    serial: str | None = None,
 ) -> bytes:
     """生成不嵌原文的结果 PDF：核心字段、复核项、解读、明细板块、页码、免责声明。"""
     writer = _Writer()
@@ -350,8 +355,9 @@ def export_pdf(
     section_title("免责声明")
     writer.wrap(str(risk.get("disclaimer") or DISCLAIMER), size=10, width=42)
     writer.wrap("本报告由系统自动生成，字段与页码以原始报告为准。", size=10, width=42)
+    writer.wrap(_FOOTER_NOTE, size=10, width=42)
 
-    writer.footers()
+    writer.footers(serial, str(risk.get("generated_at") or ""))
     data = writer.doc.tobytes()
     writer.doc.close()
     return data

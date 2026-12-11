@@ -272,6 +272,18 @@ def test_match_heading_real_layout():
     assert _match_heading("说 明") == "术语与说明"
 
 
+def test_table_declaration_is_not_treated_as_heading():
+    """表格单元格里的“本人声明/异议标注”不是板块标题，不能把后面几页误标成声明板块。"""
+    pages = [
+        StoredPage(page=1, text="三信贷交易信息明细\n账户A\n本人声明", source="text", bbox=None),
+        StoredPage(page=2, text="账户B\n异议标注", source="text", bbox=None),
+        StoredPage(page=3, text="账户C", source="text", bbox=None),
+    ]
+    blocks = split_sections(pages)
+    assert [block.section for block in blocks] == ["信贷交易信息明细"] * 3
+    assert [block.page for block in blocks] == [1, 2, 3]
+
+
 def test_split_sections_flushes_per_page():
     """板块跨页时每页单独成块，页码才不会错位，超大板块也能按页切小。"""
     pages = [

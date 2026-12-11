@@ -143,9 +143,11 @@ def add_audit(
     action: str,
     ip: str | None,
     detail: str | None = None,
-) -> None:
-    conn.execute(
+) -> int:
+    cursor = conn.execute(
         "INSERT INTO audit (job_id, actor, action, ip, detail, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         (job_id, actor, action, ip, detail, now_iso()),
     )
+    # 返回审计流水号：导出文件会把流水号印在页脚，便于回查是谁在何时导出
+    return int(cursor.lastrowid or 0)

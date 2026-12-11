@@ -193,6 +193,25 @@ def test_export_has_page_footer(tmp_path):
     assert f"第 {page_count} / {page_count} 页" in text
 
 
+def test_export_footer_has_serial_and_time(tmp_path):
+    job_id = seed_job(tmp_path)
+    text, _ = export_text(tmp_path, job_id)
+
+    assert "导出流水 A" in text
+    assert "导出时间" in text
+    assert "本文件不含报告原文与 OCR 逐行文本" in text
+
+    conn = connect(tmp_path / "recognition.db")
+    try:
+        row = conn.execute(
+            "SELECT actor FROM audit WHERE job_id = ? AND action = 'export_pdf'",
+            (job_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None and row["actor"] == "user-a"
+
+
 def test_export_rejects_other_user(tmp_path):
     job_id = seed_job(tmp_path)
     with build_client(tmp_path) as client:

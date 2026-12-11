@@ -113,7 +113,7 @@ def export_report(
             key = item.pop("field_key")
             fields[key] = item
         summary = json.loads(row["summary"] or "{}")
-        jobs.add_audit(
+        audit_id = jobs.add_audit(
             conn,
             job_id=job_id,
             actor=user_id,
@@ -126,6 +126,7 @@ def export_report(
             build_risk(fields),
             report=summary.get("report"),
             warnings=summary.get("warnings"),
+            serial=f"A{audit_id}",
         )
     return Response(
         content=pdf,

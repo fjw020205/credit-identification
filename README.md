@@ -1,6 +1,6 @@
-# 二代征信报告识别（CRMEB 壳 + Deep Agents 中台）
+﻿# 二代征信报告识别（CRMEB 壳 + Deep Agents 中台）
 
-当前版本 **v0.3.9**（第 12 轮）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权弹窗、导出完整报告。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；真机预览仍需人工扫码（#21）。
+当前版本 **v0.3.10**（第 12 轮收尾补丁）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付/退款”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权弹窗、导出完整报告（含明细与页码，页脚带导出流水号与时间）。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；真机预览仍需人工扫码（#21，隐私弹窗待扫码点一次）。
 
 ## 怎么跑起来
 
@@ -118,7 +118,7 @@ npm run build:mp-weixin
 ## 中台新增接口（第 4 轮）
 
 - `DELETE /v1/reports/{job_id}`：删除原文、结果、索引与关联样本，留审计，返回 204。
-- `GET /v1/reports/{job_id}/export.pdf`：导出完整结果 PDF（核心字段带页码与状态、需复核项、风险解读、识别提示、10 个明细板块逐条带页码、免责声明、页脚页码）；全部经 `mask_text` 打码，不含报告原文与 OCR 逐行。
+- `GET /v1/reports/{job_id}/export.pdf`：导出完整结果 PDF（核心字段带页码与状态、需复核项、风险解读、识别提示、10 个明细板块逐条带页码、免责声明、页脚“第 X / Y 页 · 导出流水 A<审计 id> · 导出时间”）；全部经 `mask_text` 打码，不含报告原文与 OCR 逐行，流水号可在审计表回查导出人与时间。
 - `GET /v1/reports/{job_id}`：响应新增 `risk: {points, disclaimer, generated_at}`。
 
 ## 抽取分批与 completion 上限（第 7 轮）
@@ -167,7 +167,10 @@ npm run build:mp-weixin
 - H5：`packages.vue`（次数包 + 手机号验证）、`pay.vue`（模拟收银台 + 退款演示）。
 - 接口：`GET /api/v2/credit/packages`、`POST /api/v2/credit/orders`、`POST /api/v2/credit/orders/{no}/mock-confirm`、`POST /api/v2/credit/pay/mock/notify`（免登录、验签）等。
 - 验收：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（14 项，收尾复跑 14/14 通过）。
-- H5 构建产物 4 页（`index/result/packages/pay`）在 `crmeb-v8\backend\public`，未纳入壳仓库提交；浏览器点击全流程尚未复测。
+- H5 构建产物 4 页（`index/result/packages/pay`）在 `crmeb-v8\backend\public`，未纳入壳仓库提交；“登录 → 次数包 → 获取验证码 → 下单 → 模拟支付 → 退款”的浏览器点击全流程已复测通过（`验证记录.md` S141、S156），导出 PDF 的页面点击也已在 H5 验过（S155）。
+- 直达 H5 页面要写全路径：`/pages-modules/credit_recognition/result/index?job_id=xxx`（少写 `/index` 会被路由当不存在并重定向首页，P81）；链接以 `routes.js` 为准。
+- H5 “载入示例报告（开发用）”走同源 `/static/credit_sample.pdf`（后端静态文件不带 CORS 头，跨源下载会被浏览器拦，P82）；小程序端仍用 `HTTP_REQUEST_URL + '/credit_sample.pdf'`。
+- `crmeb-v8/frontend/uni-app/.env.development` 入库值是 `http://localhost:8011`；**真机预览必须临时改成电脑局域网 IP（手机访问不到 localhost），改完不要提交**。
 - 真实边界：没有企业商户号，微信支付/阿里云短信只做配置校验与离线签名测试；不会声称真实扣款或真实短信到达。
 
 ## 对象存储（第 11 轮，中台）
@@ -190,7 +193,7 @@ npm run build:mp-weixin
    `cd middle-platform\recognition-api; .\.venv\Scripts\python.exe evaluation\run_benchmark.py --benchmark evaluation\benchmark.json`
    3 份样本（1 份脱敏真实 + 2 份合成），全部 PASS 才算通过；页数、`mode`、字段值、明细条数任一不符即退出 1。
    脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 按 `.gitignore` 只留本地、不入库；全新克隆只能跑 2 个合成样本，3/3 需本机保留该 PDF。
-7. 中台单测：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m pytest -q`（118 条；导出与打码用例在 `tests/test_export_pdf.py`、`tests/test_masking.py`）。
+7. 中台单测：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m pytest -q`（120 条；导出与打码用例在 `tests/test_export_pdf.py`、`tests/test_masking.py`）。
 8. 壳侧验收脚本：
    - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（支付/短信 14 项）
    - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_admin_permission.php`（无权限管理员 5 项，脚本自建临时账号并清理）

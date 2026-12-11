@@ -4,6 +4,20 @@
 
 ## 第 12 轮 T2 合规、隐私弹窗与完整导出
 
+### P82 H5“载入示例报告”点了没反应
+- 现象：H5 上传页点“载入示例报告（开发用）”，网络面板里 `credit_sample.pdf` 显示 network error，页面没有任何文件被选中。
+- 原因：示例 PDF 放在壳的静态目录，经 8011 提供；H5 页面在 8080，`uni.downloadFile` 在浏览器里是 XHR，静态文件没有 CORS 头，被浏览器直接拦掉（接口 `/api/*` 有 CORS 头，所以登录是好的）。
+- 处理：把示例 PDF 复制到 `src/static/`，H5 分支用同源 `/static/credit_sample.pdf`，小程序分支仍用 `HTTP_REQUEST_URL + '/credit_sample.pdf'`（条件编译区分）；实测同源 200、页面显示示例文件名。
+- 预防：写进测试用例（构建产物检查条件编译分支）；新增“仅开发用”的静态依赖时，先确认跨源与 CORS，而不是只看接口能不能通。
+- 版本节点：v0.3.10。
+
+### P81 H5 直达结果页被重定向到首页
+- 现象：浏览器直接打开 `/pages-modules/credit_recognition/result?job_id=xxx`，被重定向首页，控制台报 `No match found for location`。
+- 原因：页面注册路径是 `result/index`，H5 是 history 路由，少写 `/index` 就没有对应路由；页面内部的 `routes.result` 是写全的，所以只有“手输/粘贴链接”才会踩到。
+- 处理：验证与文档里的直达链接统一写全 `result/index`。
+- 预防：写进验证记录的备注与 README 的演示路径说明；H5 链接一律从 `routes.js` 复制，不手写。
+- 版本节点：v0.3.10。
+
 ### P80 导出 PDF 一直只有 1 页摘要
 - 现象：结果页明细齐全，导出文件只有核心字段 + 风险解读 + 免责声明，且明细页码无处可查。
 - 原因：`export_pdf(job_id, fields, risk)` 只接收核心字段；`summary.report`（10 个板块）与 `warnings` 根本没传进来，属于接口设计遗漏而不是渲染问题。
