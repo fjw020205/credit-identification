@@ -1,13 +1,14 @@
 # 二代征信报告识别（CRMEB 壳 + Deep Agents 中台）
 
-第 1 轮：CRMEB v8 商城壳本地可运行；Deep Agents 中台骨架已启动并连通 DeepSeek Flash。识别业务、上传入口、报告页、次数包尚未开发。
+当前版本 **v0.3.8**（第 11 轮收尾）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出摘要 → 次数包/模拟支付”。卡上线的欠债只剩两条：微信隐私授权弹窗（#41）、备案 HTTPS 域名与合法域名（#20）；真机预览仍需人工扫码（#21）。
 
 ## 怎么跑起来
 
 ```powershell
-# 后端（8011）
-cd crmeb-v8\backend
-..\..\tools\php.cmd think run --host 127.0.0.1 --port 8011
+# 后端（nginx 8011 + 4 个 php-cgi 9000–9003，同时拉起识别服务 8021）
+tools\start-backend.bat
+# 停止：tools\stop-backend.bat
+# 窗口不能关，关掉即 8011 全部 502；要无窗口常驻用 tools\run-services-hidden.ps1
 
 # 管理端（1619，/adminapi 代理到 8011）
 cd crmeb-v8\frontend\admin
@@ -96,7 +97,7 @@ npm run build:mp-weixin
 - appid：`manifest.json` 的 `mp-weixin.appid` 已填 `wx981b086f407a0b19`，编译进 `project.config.json`；换项目时改这里并重新编译。
 - 本地开发：开发者工具 → 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」，即可直接请求 `http://127.0.0.1:8011`，不需要备案域名。
 - 真机预览：手机打开预览版 → 右上角菜单 → 开发调试 → 开启调试模式，同样跳过域名校验。
-- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”，并通过审核；否则 `chooseMessageFile` 返回 `fail api scope is not declared`。演示构建在 `manifest.json` 里把 `__usePrivacyCheck__` 设为 `false` 绕过，**发布前必须改回 `true` 并实现自定义隐私弹窗**（欠债 #41）。
+- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”，并通过审核；否则 `chooseMessageFile` 返回 `fail api scope is not declared`。演示构建在 `manifest.json` 里把 `__usePrivacyCheck__` 设为 `false` 绕过，**发布前必须改回 `true`，并把 CRMEB 自带的 `components/privacyAgreementPopup` 接到征信上传页**（目前只接在登录/绑手机页，欠债 #41）。
 - 真机联网前提：手机与电脑同一 Wi-Fi；把 `.env.development` 的 `UNI_APP_API_URL` 改成 `http://<电脑局域网 IP>:8011`（`localhost` 在手机上指向手机自己）；Windows 防火墙需放行 8011。
 - 生产配置（上线前必须，演示阶段不需要）：
 
@@ -108,7 +109,7 @@ npm run build:mp-weixin
 | 业务域名（web-view） | 同上 | H5 页面域名，需上传校验文件 |
 | HTTPS 证书 | 服务器 | 必须 CA 签发，不能自签；端口 443，不能带端口号 |
 
-- 本地 HTTPS 演示（只用于 H5，不用于小程序）：`mkcert` 生成 `credit.local` 证书，nginx 443 反代 8011；小程序不认自签证书，过不了微信校验，因此真机仍用调试模式。
+- 本地 HTTPS 演示（**未做**，方案备查；优化 #43）：`mkcert` 生成 `credit.local` 证书、nginx 443 反代 8011，只用于 H5；小程序不认自签证书，过不了微信校验，因此真机仍用调试模式。当前 `tools/nginx` 没有 443 配置与证书文件。
 
 ## 中台新增接口（第 4 轮）
 
@@ -209,12 +210,12 @@ npm run build:mp-weixin
 5. `backend/.env` 被覆盖或数据库密码变更 → 登录与接口 500。
 6. 端口 8011 / 1619 / 8080 / 3000 / 2024 被占用 → 启动失败；5173–5175 在本机会报 `EACCES`，直接用 8080。
 7. 中台 UI 用 `127.0.0.1` 访问可能触发 Next dev 跨域拦截；优先用 `http://localhost:3000`。
-7. 中台后端 2024 未启动或模型 ID 写错 → UI 能打开，但发消息报错；先用 `curl http://127.0.0.1:2024/ok` 确认。
-8. 向量模型没下载到 `EMBEDDING_MODEL` 指向的本机目录 → 检索静默降级 BM25（`/v1/search` 的 `vector_used=false`）；首次检索要加载模型，约 5 秒。
+8. 中台后端 2024 未启动或模型 ID 写错 → UI 能打开，但发消息报错；先用 `curl http://127.0.0.1:2024/ok` 确认。
+9. 向量模型没下载到 `EMBEDDING_MODEL` 指向的本机目录 → 检索静默降级 BM25（`/v1/search` 的 `vector_used=false`）；首次检索要加载模型，约 5 秒。
 
 ## 文档
 
-- `spec.md`：规格、验收、遗漏项、收尾与欠债。
+- `spec.md`：滚动规格、各轮流程检查与当前状态；现行欠债与优化编号以 `WORK.md` 为准。
 - `WORK.md`：环境事实、启动命令、边界与质量口径。
 - `验证记录.md`：逐轮实测记录。
 - `problem.md`：踩坑与预防。
