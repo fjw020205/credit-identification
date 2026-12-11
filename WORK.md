@@ -84,7 +84,7 @@
 - 第 1 轮壳已跑通：后端 8011、管理端 1619、H5 8080 同时在线；全量重启后三端仍返回 200。
 - 收尾复跑：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
 - 第一轮已关轮：遗漏项已于 逐条核对归档（见 `spec.md`）；根仓库同日建仓并打 tag `v0.2.0`。
-- 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`，当前 tag `v0.3.10`（第 12 轮收尾补丁）；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
+- 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`，当前 tag `v0.3.11`（第 12 轮收尾）；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
 - 管理端登录成功，进入 `/admin/index`；H5 首页跳转 `/pages/index/index`，主要接口无 500。
 - 登录页窄屏修复：断点 768→1200；814px 下 swiper 隐藏、卡片居中、无横向溢出、logo 正常；宽屏仍保留 swiper。
 - 管理端 30 秒超时已修复：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。
@@ -103,6 +103,8 @@
 
 已完成项按轮次保留在各轮状态里，不在欠债表重复。
 
+**关于 #21 的说明（它不是没干完的活）**：小程序这类项目，任何改动要看到真机效果，都得由人拿手机扫一次预览码，没有工具能替你点。所以它记在这里的意思是“每次回归都要预留一次人工扫码”，而不是“这里缺一块功能”。该验的部分已经在第 12 轮一次性验完：免登录被拦、隐私授权由微信接管、指引入口能打开、上传→识别→导出整条链路跑通（S160–S165）。换句话说，它影响的是效率，不影响能不能交付。
+
 ## 优化表（演示级已完成，可选增强）
 
 | # | 项 | 优先级 | 说明 |
@@ -114,30 +116,9 @@
 | 40 | 上线检查清单（汇总，与 #20 重叠） | P2 | 备案 HTTPS 域名 + request/uploadFile/downloadFile 合法域名（#20）；~~隐私指引审核通过、上传页接入弹窗~~ 第 12 轮已完成；导出与留存口径已在第 12 轮复核。执行时以欠债 #20 为准 |
 | 43 | 本地 mkcert HTTPS 演示 | P3 | 未做：`tools/nginx` 无 443 配置、无证书；只对 H5 有意义，小程序不认自签证书，仍走开发者工具调试模式 |
 
-## 第 11 轮状态（外部依赖适配层）
+## 第 12 轮状态（T2 合规、隐私授权与完整导出）— 已关轮
 
-规格：`docs/第11轮规格.md`（v0.3.8）。
-
-- 壳侧新增 `provider/`：`PaymentProvider`、`SmsProvider`、`Factory`；mock 与真实实现各一套，`.env` 的 `PAY_DRIVER` / `SMS_DRIVER` 一行切换。
-- 支付：次数包、订单、回调流水、短信审计四张表；状态机 `pending → paying → paid → refunded`；HMAC-SHA256 验签、±300 秒时间窗、nonce 防重放、`notify_id` 唯一键 + 行锁 + 事务；支付成功与次数入账同事务，退款只在次数未使用时允许。
-- 短信：60 秒/号、10 条/日/号、30 条/日/IP、5 分钟有效、错 5 次锁 15 分钟、一次性 ticket；mock 固定 123456。
-- H5：`packages.vue`、`pay.vue`；次数为 0 时引导购买；H5 构建通过（4 页）。
-- 中台：`app/storage.py` local/MinIO 双实现；上传、流水线、留存、删除、`/health` 全接；recognition-api 110 passed（新增 5 条存储测试）。
-- 解耦检验：`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config` 对模块零引用；模块 PHP lint 全过；未登录访问新接口 401，回调坏签名 HTTP 401。
-- 验收脚本：`crmeb-v8/backend/modules/credit_recognition/scripts/verify_billing.php`，14 项全过。
-- 真实边界：无商户号/短信账号，微信支付与阿里云短信只做配置校验 + 离线签名测试；MinIO 用 Fake 客户端测通，未起真实 MinIO 服务。
-- 收尾复跑：recognition-api `pytest -q` 110 passed；deepagent-backend `pytest tests -q` 8 passed；模块 35 个 PHP 文件 lint 0 失败；核心目录（`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config`）diff 为 0；`verify_billing.php` 14 项全过；`run_benchmark.py` 3/3 PASS（含 1 份本地脱敏真实样本）；H5 构建产物 4 页（index/result/packages/pay）。
-- H5 浏览器点击全流程：用 mock 短信 `123456`、mock 支付从登录点到退款，余额 1→2→1，订单状态 已支付→已退款，无残留扣次。
-- 小程序：`ocr_lines` 结果页逐行展示（按页翻页、置信度低于 90% 标红）；“我的”页新增“征信识别”入口；`manifest.json` 写入正式 appid `wx268d24026b15198d`，构建产物 `dist/dev/mp-weixin` 不再是 `touristappid`。
-- 真机验证：预览扫码后，手机上传 `masked-real.pdf` 识别成功，字段、明细、查询记录、原文按页、OCR 逐行均正常。
-- 小程序选文件：隐私指引未生效时真机报 `api scope is not declared`；演示构建临时把 `__usePrivacyCheck__` 设为 `false` 绕过，发布前必须改回 `true` 并实现自定义隐私弹窗（欠债 #41）。
-- 本地启动：`tools/start-backend.bat` 修复 NGINX 环境变量冲突与中文注释问题，一次拉起 8011 + 8021；后台无窗口启动方式见 `tools/run-services-hidden.ps1`。
-- 导出 PDF：第 11 轮只导 1 页摘要（核心字段 + 风险解读 + 免责声明），**第 12 轮已改为完整导出**。
-
-
-## 第 12 轮状态（T2 合规、隐私弹窗与完整导出）
-
-规格：`docs/第12轮规格.md`（v0.3.9）。
+规格：`docs/第12轮规格.md`（v0.3.9；收尾补丁 v0.3.10 / v0.3.11，见下）。
 
 - 表结构版本化：`install_tables.php` 新增版本表 `eb_credit_recognition_schema`，版本 001（6 张表 + 种子）/002（job 复核四列）；支持 `--status` 与 `--rollback=NNN`（不带 `--yes` 只打印）。实跑：应用 001+002 成功，二次运行“无待应用迁移（幂等）”，002 回滚干跑正常。
 - 权限矩阵：`docs/权限矩阵.md` 覆盖 19 个接口；新增 `scripts/verify_admin_permission.php`，自建无权限角色与临时账号直调三个管理端接口，**实测结果是 `status:400 / 暂无权限`（不是 403，`AuthException` 无 code 时全局按 400 返回）**，5/5 通过并自动清理临时数据。
@@ -162,10 +143,29 @@
 
 - **appid 修正**（`problem.md` P83）：`src/manifest.json` 的 `mp-weixin.appid` 由 `wx981b086f407a0b19` 改为公众平台真实值 `wx268d24026b15198d`，重新编译并核对 `dist/dev/mp-weixin/project.config.json` 一致；README/WORK 记录同步。换号扫码报「暂无体验权限」的根因即三处 appid 各不相同（源码 / 产物 / 后台）。
 - **隐私授权定案**（`problem.md` P84）：真机确认未授权账号进登录页时由**微信官方弹窗**接管；自绘弹窗因监听注册在上传页 `onLoad`、登录页先触发授权而永远轮不到，已删除（-90 行）并改为页面内「查看《用户隐私保护指引》」入口。产物核对：wxml 无 `agreePrivacyAuthorization`、js 无 `onNeedPrivacyAuthorization`、含 `openPrivacyContract`。
-- **面试演讲词**：文件更名为 `docs/面试演讲词.md`（去掉“第 11 轮”前缀），按 P0/P1/P2 标注讲解优先级，新增 Q14（为什么删掉自绘弹窗）、Q15（appid 三处不一致怎么查），诚实边界改为三条主动交代。
 - 真机验证：微信官方隐私弹窗接管授权（S162）、上传页「查看《用户隐私保护指引》」可打开微信官方指引页（S164）、主链路“上传 → 识别 → 导出”复跑通过（S165：2 页 PDF，明细带页码、证件号打码、页脚含导出流水）。
 - 仍未验证：无 code-level 遗留。
 
+
+## 第 11 轮状态（外部依赖适配层）
+
+规格：`docs/第11轮规格.md`（v0.3.8）。
+
+- 壳侧新增 `provider/`：`PaymentProvider`、`SmsProvider`、`Factory`；mock 与真实实现各一套，`.env` 的 `PAY_DRIVER` / `SMS_DRIVER` 一行切换。
+- 支付：次数包、订单、回调流水、短信审计四张表；状态机 `pending → paying → paid → refunded`；HMAC-SHA256 验签、±300 秒时间窗、nonce 防重放、`notify_id` 唯一键 + 行锁 + 事务；支付成功与次数入账同事务，退款只在次数未使用时允许。
+- 短信：60 秒/号、10 条/日/号、30 条/日/IP、5 分钟有效、错 5 次锁 15 分钟、一次性 ticket；mock 固定 123456。
+- H5：`packages.vue`、`pay.vue`；次数为 0 时引导购买；H5 构建通过（4 页）。
+- 中台：`app/storage.py` local/MinIO 双实现；上传、流水线、留存、删除、`/health` 全接；recognition-api 110 passed（新增 5 条存储测试）。
+- 解耦检验：`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config` 对模块零引用；模块 PHP lint 全过；未登录访问新接口 401，回调坏签名 HTTP 401。
+- 验收脚本：`crmeb-v8/backend/modules/credit_recognition/scripts/verify_billing.php`，14 项全过。
+- 真实边界：无商户号/短信账号，微信支付与阿里云短信只做配置校验 + 离线签名测试；MinIO 用 Fake 客户端测通，未起真实 MinIO 服务。
+- 收尾复跑：recognition-api `pytest -q` 110 passed；deepagent-backend `pytest tests -q` 8 passed；模块 35 个 PHP 文件 lint 0 失败；核心目录（`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config`）diff 为 0；`verify_billing.php` 14 项全过；`run_benchmark.py` 3/3 PASS（含 1 份本地脱敏真实样本）；H5 构建产物 4 页（index/result/packages/pay）。
+- H5 浏览器点击全流程：用 mock 短信 `123456`、mock 支付从登录点到退款，余额 1→2→1，订单状态 已支付→已退款，无残留扣次。
+- 小程序：`ocr_lines` 结果页逐行展示（按页翻页、置信度低于 90% 标红）；“我的”页新增“征信识别”入口；`manifest.json` 写入正式 appid `wx268d24026b15198d`，构建产物 `dist/dev/mp-weixin` 不再是 `touristappid`。
+- 真机验证：预览扫码后，手机上传 `masked-real.pdf` 识别成功，字段、明细、查询记录、原文按页、OCR 逐行均正常。
+- 小程序选文件：隐私指引未生效时真机报 `api scope is not declared`；演示构建临时把 `__usePrivacyCheck__` 设为 `false` 绕过，第 12 轮已定案：改用微信官方弹窗 + 页面指引入口（见第 12 轮状态）。
+- 本地启动：`tools/start-backend.bat` 修复 NGINX 环境变量冲突与中文注释问题，一次拉起 8011 + 8021；后台无窗口启动方式见 `tools/run-services-hidden.ps1`。
+- 导出 PDF：第 11 轮只导 1 页摘要（核心字段 + 风险解读 + 免责声明），**第 12 轮已改为完整导出**。
 
 
 ## 第 10 轮状态（质量线）
