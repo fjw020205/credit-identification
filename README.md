@@ -98,10 +98,10 @@ npm run build:mp-weixin
 ```
 
 - 产物：`crmeb-v8/frontend/uni-app/dist/build/mp-weixin`，用微信开发者工具导入该目录。
-- appid：`manifest.json` 的 `mp-weixin.appid` 已填 `wx981b086f407a0b19`，编译进 `project.config.json`；换项目时改这里并重新编译。
+- appid：`manifest.json` 的 `mp-weixin.appid` 已填 `wx268d24026b15198d`，编译进 `project.config.json`；换项目时改这里并重新编译。
 - 本地开发：开发者工具 → 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」，即可直接请求 `http://127.0.0.1:8011`，不需要备案域名。
 - 真机预览：手机打开预览版 → 右上角菜单 → 开发调试 → 开启调试模式，同样跳过域名校验。
-- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”并通过审核（**本项目已完成**）。上传页已注册 `wx.onNeedPrivacyAuthorization` 并渲染自定义弹窗（含指引名称与“同意并继续”，按钮为 `open-type="agreePrivacyAuthorization"`、`id="agree-btn"`），`manifest.json` 的 `__usePrivacyCheck__` 为 `true`；同意前不会调用文件选择。仅剩真机点一次确认（欠债 #21）。
+- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”并通过审核（**本项目已完成**）。隐私授权交给**微信官方弹窗**：未授权账号进登录页时微信会自己弹框，同意之后才会调用文件选择；上传页底部提供「查看《用户隐私保护指引》」入口（`wx.openPrivacyContract`）。曾自绘弹窗并注册 `wx.onNeedPrivacyAuthorization`，真机实测它没有生效机会（登录页先触发授权、用户已同意），已删除，原因见 `problem.md` P84。
 - 真机联网前提：手机与电脑同一 Wi-Fi；把 `.env.development` 的 `UNI_APP_API_URL` 改成 `http://<电脑局域网 IP>:8011`（`localhost` 在手机上指向手机自己）；Windows 防火墙需放行 8011。
 - 生产配置（上线前必须，演示阶段不需要）：
 
@@ -143,7 +143,7 @@ npm run build:mp-weixin
 - 信贷明细按 19 个键横向滚动展示；术语表、查询记录等按表格展示。
 - “原文按页”调用 `GET /api/v2/credit/blocks/{job_id}`，按页聚合 words，共 15 页可翻页。
 - 小程序端：`cd crmeb-v8\frontend\uni-app; npm run build:mp-weixin`，产物在 `dist\build\mp-weixin`；开发调试用 `npm run dev:mp-weixin`，产物在 `dist\dev\mp-weixin`。
-- 小程序 appid 已配置；合法域名属上线前配置（欠债 #20）；隐私弹窗已在第 12 轮接上（`__usePrivacyCheck__: true`）。
+- 小程序 appid 已配置；合法域名属上线前配置（欠债 #20）；隐私授权走微信官方弹窗（`__usePrivacyCheck__: true`），上传页提供「查看《用户隐私保护指引》」入口。
 
 ## 聊天 PII 打码（第 5 轮）
 

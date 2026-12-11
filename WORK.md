@@ -98,8 +98,8 @@
 
 | # | 项 | 优先级 | 卡上线 | 计划/状态 |
 |---|---|---|---|---|
-| 20 | 备案 HTTPS 域名与合法域名 | P2 | 是 | appid 已写入 `wx981b086f407a0b19`；request/uploadFile/downloadFile 三类合法域名与备案域名仍缺，真机只能走“开发调试”跳过校验 |
-| 21 | 小程序真机预览依赖手动扫码 | P3 | 否 | 已完成一次真机验证；后续回归仍需人工扫码（第 12 轮的隐私弹窗只验证到构建产物，需扫码点一次） |
+| 20 | 备案 HTTPS 域名与合法域名 | P2 | 是 | appid 已写入 `wx268d24026b15198d`；request/uploadFile/downloadFile 三类合法域名与备案域名仍缺，真机只能走“开发调试”跳过校验 |
+| 21 | 小程序真机预览依赖手动扫码 | P3 | 否 | 任何小程序改动仍需人工扫码；第 12 轮已真机确认隐私授权由微信官方弹窗接管，code-level 部分全部验证完 |
 
 已完成项按轮次保留在各轮状态里，不在欠债表重复。
 
@@ -128,7 +128,7 @@
 - 真实边界：无商户号/短信账号，微信支付与阿里云短信只做配置校验 + 离线签名测试；MinIO 用 Fake 客户端测通，未起真实 MinIO 服务。
 - 收尾复跑：recognition-api `pytest -q` 110 passed；deepagent-backend `pytest tests -q` 8 passed；模块 35 个 PHP 文件 lint 0 失败；核心目录（`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config`）diff 为 0；`verify_billing.php` 14 项全过；`run_benchmark.py` 3/3 PASS（含 1 份本地脱敏真实样本）；H5 构建产物 4 页（index/result/packages/pay）。
 - H5 浏览器点击全流程：用 mock 短信 `123456`、mock 支付从登录点到退款，余额 1→2→1，订单状态 已支付→已退款，无残留扣次。
-- 小程序：`ocr_lines` 结果页逐行展示（按页翻页、置信度低于 90% 标红）；“我的”页新增“征信识别”入口；`manifest.json` 写入正式 appid `wx981b086f407a0b19`，构建产物 `dist/dev/mp-weixin` 不再是 `touristappid`。
+- 小程序：`ocr_lines` 结果页逐行展示（按页翻页、置信度低于 90% 标红）；“我的”页新增“征信识别”入口；`manifest.json` 写入正式 appid `wx268d24026b15198d`，构建产物 `dist/dev/mp-weixin` 不再是 `touristappid`。
 - 真机验证：预览扫码后，手机上传 `masked-real.pdf` 识别成功，字段、明细、查询记录、原文按页、OCR 逐行均正常。
 - 小程序选文件：隐私指引未生效时真机报 `api scope is not declared`；演示构建临时把 `__usePrivacyCheck__` 设为 `false` 绕过，发布前必须改回 `true` 并实现自定义隐私弹窗（欠债 #41）。
 - 本地启动：`tools/start-backend.bat` 修复 NGINX 环境变量冲突与中文注释问题，一次拉起 8011 + 8021；后台无窗口启动方式见 `tools/run-services-hidden.ps1`。
@@ -141,11 +141,11 @@
 
 - 表结构版本化：`install_tables.php` 新增版本表 `eb_credit_recognition_schema`，版本 001（6 张表 + 种子）/002（job 复核四列）；支持 `--status` 与 `--rollback=NNN`（不带 `--yes` 只打印）。实跑：应用 001+002 成功，二次运行“无待应用迁移（幂等）”，002 回滚干跑正常。
 - 权限矩阵：`docs/权限矩阵.md` 覆盖 19 个接口；新增 `scripts/verify_admin_permission.php`，自建无权限角色与临时账号直调三个管理端接口，**实测结果是 `status:400 / 暂无权限`（不是 403，`AuthException` 无 code 时全局按 400 返回）**，5/5 通过并自动清理临时数据。
-- 隐私弹窗：`manifest.json` 的 `__usePrivacyCheck__` 改回 `true`；上传页注册 `wx.onNeedPrivacyAuthorization` 并渲染自定义弹窗（含指引名称、`open-type="agreePrivacyAuthorization"`、`id="agree-btn"`、同意后 `resolve({buttonId,event})`），`onUnload` 注销回调；`npm run build:mp-weixin` 通过，wxml 含弹窗节点。
+- 隐私授权：`manifest.json` 的 `__usePrivacyCheck__` 为 `true`。**最终采用微信官方隐私弹窗**（未授权账号进登录页时由微信弹出，同意后才允许选文件）；上传页保留「查看《用户隐私保护指引》」入口（`wx.openPrivacyContract`）与开发环境授权状态自检。自绘弹窗（`wx.onNeedPrivacyAuthorization` + `open-type="agreePrivacyAuthorization"`）在真机实测无生效机会，已删除，原因见 `problem.md` P84。
 - 导出 PDF：`export_pdf` 由 1 页摘要改为完整版——核心字段（页码 + 状态）、需复核项、风险解读、识别提示、10 个明细板块（逐条带页码）、免责声明、每页页脚“第 X / Y 页”；**写文字出口统一走 `mask_text`**（新增 16–19 位卡号规则），不含报告原文与 OCR 逐行。
 - 测试：recognition-api 120 passed（新增 7 条导出用例 + 1 条卡号打码）；deepagent-backend 8 passed；`verify_billing.php` 14/14；`verify_admin_permission.php` 5/5；`run_benchmark.py` 3/3 PASS。
 - 真实服务点验：重启 8021 后导出合成样本，2 页、含“报告明细”“第 4 页”“第 13 页”与页脚，证件号显示为 `110105********002X`。
-- 未验证：隐私弹窗的真机点击（需人工扫码，欠债 #21）。
+- 未验证：无（小程序侧仅剩“任何改动都需人工扫码”这一固有成本，见欠债 #21）。
 - 操作注意：**改完 recognition-api 代码必须重启 8021**，否则导出仍是旧格式（本轮踩过，见 `problem.md` P77）。
 
 ### 第 12 轮收尾补丁（v0.3.10）
@@ -157,6 +157,13 @@
 - 工作区噪音清理：`backend/public/assets`、`vendor`、`public/index.html`、admin `package-lock.json` 恢复为已提交版本，构建产物孤儿文件清掉；两个测试文件的纯换行差异也恢复。
 - 仍未验证：真机隐私弹窗点击（需人工扫码，欠债 #21）。
 - 演示数据变更：H5 联调期间把 uid=1 的次数余额重置为 1（原值未知），密码测试后已还原原哈希。
+
+### 第 12 轮收尾补丁（v0.3.11，小程序真机链路收口）
+
+- **appid 修正**（`problem.md` P83）：`src/manifest.json` 的 `mp-weixin.appid` 由 `wx981b086f407a0b19` 改为公众平台真实值 `wx268d24026b15198d`，重新编译并核对 `dist/dev/mp-weixin/project.config.json` 一致；README/WORK 记录同步。换号扫码报「暂无体验权限」的根因即三处 appid 各不相同（源码 / 产物 / 后台）。
+- **隐私授权定案**（`problem.md` P84）：真机确认未授权账号进登录页时由**微信官方弹窗**接管；自绘弹窗因监听注册在上传页 `onLoad`、登录页先触发授权而永远轮不到，已删除（-90 行）并改为页面内「查看《用户隐私保护指引》」入口。产物核对：wxml 无 `agreePrivacyAuthorization`、js 无 `onNeedPrivacyAuthorization`、含 `openPrivacyContract`。
+- **面试演讲词**：文件更名为 `docs/面试演讲词.md`（去掉“第 11 轮”前缀），按 P0/P1/P2 标注讲解优先级，新增 Q14（为什么删掉自绘弹窗）、Q15（appid 三处不一致怎么查），诚实边界改为三条主动交代。
+- 仍未验证：无 code-level 遗留。
 
 
 
