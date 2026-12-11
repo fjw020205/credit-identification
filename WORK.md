@@ -163,6 +163,7 @@
 - **appid 修正**（`problem.md` P83）：`src/manifest.json` 的 `mp-weixin.appid` 由 `wx981b086f407a0b19` 改为公众平台真实值 `wx268d24026b15198d`，重新编译并核对 `dist/dev/mp-weixin/project.config.json` 一致；README/WORK 记录同步。换号扫码报「暂无体验权限」的根因即三处 appid 各不相同（源码 / 产物 / 后台）。
 - **隐私授权定案**（`problem.md` P84）：真机确认未授权账号进登录页时由**微信官方弹窗**接管；自绘弹窗因监听注册在上传页 `onLoad`、登录页先触发授权而永远轮不到，已删除（-90 行）并改为页面内「查看《用户隐私保护指引》」入口。产物核对：wxml 无 `agreePrivacyAuthorization`、js 无 `onNeedPrivacyAuthorization`、含 `openPrivacyContract`。
 - **面试演讲词**：文件更名为 `docs/面试演讲词.md`（去掉“第 11 轮”前缀），按 P0/P1/P2 标注讲解优先级，新增 Q14（为什么删掉自绘弹窗）、Q15（appid 三处不一致怎么查），诚实边界改为三条主动交代。
+- 真机验证：微信官方隐私弹窗接管授权（S162）、上传页「查看《用户隐私保护指引》」可打开微信官方指引页（S164）。
 - 仍未验证：无 code-level 遗留。
 
 
