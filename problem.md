@@ -1,8 +1,57 @@
 # problem.md
 
-按时间倒序，最新的在最上面。每条含日期、现象、原因、处理、预防、版本节点。
+按时间倒序，最新的在最上面。每条含现象、原因、处理、预防、版本节点。
 
-## 2026-12-10 第 11 轮外部依赖适配层
+## 第 11 轮外部依赖适配层
+
+### P76 演示构建临时关闭微信隐私强校验
+- 现象：隐私指引提交后仍在审核，真机选文件持续报 `chooseMessageFile:fail api scope is not declared`；主动调 `wx.requirePrivacyAuthorize` 也不弹窗。
+- 原因：`__usePrivacyCheck__: true` 时需要开发者自己监听 `wx.onNeedPrivacyAuthorization` 并实现同意按钮；项目未实现，且指引未审核通过时官方弹窗也不可用。
+- 处理：演示构建把 `__usePrivacyCheck__` 设为 `false` 绕过；代码保留 `getPrivacySetting` + `requirePrivacyAuthorize` 调用，待正式实现弹窗。
+- 预防：写进欠债 #41 与 README；发布检查清单增加“隐私开关必须为 true、弹窗有回归用例”。
+- 版本节点：v0.3.8（收尾）。
+
+### P75 关闭最小化窗口后后端全挂
+- 现象：双击启动脚本后关掉任务栏里的最小化窗口，8011 全部 502；从工具会话里拉起的进程也在会话结束后被回收。
+- 原因：php-cgi 是控制台进程，窗口关闭即退出；工具会话启动的子进程随会话结束被回收。
+- 处理：修复 `tools/start-backend.bat`（清空 `NGINX` 环境变量、英文注释、同时拉起 8021）；新增 `tools/start-backend.ps1` 与 `tools/run-services-hidden.ps1`，需要无窗口时用 WMI 分离启动。
+- 预防：写进 README“窗口不能关”；巡检发现 502 先查 9000–9003 与 8021，而不是先查业务代码。
+- 版本节点：v0.3.8（收尾）。
+
+### P74 轮次文档缺第 10 轮且排序错乱
+- 现象：`docs/` 只有第 1–9、11 轮文件，第 10 轮只存在于 `WORK.md` 状态；文件名按字符串排序时第 11 轮排在第 1 轮前面。
+- 原因：文件名没有补零，且轮次文档没有统一索引与命名约定。
+- 处理：全部改为两位数前缀（`第01轮`–`第11轮`）；补 `docs/第10轮规格.md`；同步 README、WORK、spec、验证记录里的引用。
+- 预防：写进规则——新增轮次文档一律用 `第NN轮` 命名，收尾时检查所有引用可解析。
+- 版本节点：v0.3.8（收尾）。
+
+### P72 真机选文件报 `api scope is not declared`
+- 现象：手机预览版点“选择 PDF 文件”，返回 `chooseMessageFile:fail api scope is not declared`，模拟器正常。
+- 原因：`chooseMessageFile` 属于微信隐私接口，小程序后台《用户隐私保护指引》未声明“选择文件”；开发者工具不校验该声明。
+- 处理：演示阶段改用“载入示例报告（开发用）”完成真机链路验证；正式使用需在公众平台补齐隐私声明后重试。
+- 预防：写进 README 与优化表 #40，真机验收前先检查隐私声明，而不是先怀疑代码。
+- 版本节点：v0.3.8（收尾）。
+
+### P73 开发者工具模拟器整体点不动
+- 现象：连续热编译后，模拟器内所有页面点击无响应，只有开发者工具自身工具栏可用。
+- 原因：模拟器/页面框架假死，运行日志只有 `appservice webview loadstop`，无 JS 异常；与页面事件代码无关。
+- 处理：完全退出开发者工具（含托盘进程）后重开，恢复可点击。
+- 预防：写进规则——模拟器整体无响应时先重启工具，不要改业务代码；只有单页无响应才查事件逻辑。
+- 版本节点：v0.3.8（收尾）。
+
+### P71 开发辅助代码含硬编码测试口令
+- 现象：为绕过测试号登录，曾在 `App.vue` 启动逻辑里写入 `13000000000 / Test123456` 自动登录。
+- 原因：调试期为了少点几步，把临时口令写进了源码。
+- 处理：真机验证完成后整段删除；登录改走授权页新增的“账号登录”入口。
+- 预防：写进规则——口令、令牌不进源码；调试辅助代码在收尾前必须删除或改为本地未入库配置。
+- 版本节点：v0.3.8（收尾）。
+
+### P70 文档与实现不一致：benchmark 退出码写成“只看关键字段”
+- 现象：`benchmark.py` 文件头写“关键字段不一致才退出 1”，实际任意字段不符即退出 1；`WORK.md` 第 55 行同样写成只看关键字段。审计时还误判“仓库只有 1 个内联样本”，实际 `recognition-api/evaluation/benchmark.json` 已入库 3 份基准（真实样本仅本地）。
+- 原因：评测脚本从“关键字段”扩到“任意字段 + 状态/明细条数”后，注释与文档没有同步；审计只看了 `middle-platform/evaluation/`，漏看 `recognition-api/evaluation/`。
+- 处理：两处说法改为“任意字段不一致或状态不是 ok 时退出 1”，并注明 `run_benchmark.py` 还会比对页数、`mode`、明细条数；文档写清 3 份基准的入库范围。
+- 预防：写进规则——改判定范围时同一次提交同步注释与文档；验收数字必须写清可复现命令与样本来源，审计先确认目录全貌再下结论。
+- 版本节点：v0.3.8（收尾）。
 
 ### P69 对象存储改造容易波及上传/流水线/留存
 - 现象：PDF 路径在 `jobs.stored_path`、流水线、留存、删除接口四处使用，直接换成 MinIO 容易漏改。
@@ -25,7 +74,7 @@
 - 预防：写进规则与文档——演示项目不接真实商户号；`PAY_DRIVER=wechat` 缺配置启动即报错，避免“假装上线”。
 - 版本节点：v0.3.7。
 
-## 2026-12-09 第 10 轮质量线
+## 第 10 轮质量线
 
 ### P66 Deep Agent 单轮 prompt tokens 偏高（7568）
 - 现象：一句“只回复 OK”消耗 7568 input tokens，主要花在抽取长提示词和 Deep Agents 默认文件/子 Agent 工具上。
@@ -41,7 +90,7 @@
 - 预防：加进测试用例——模拟百度响应、RapidOCR 输出与带置信度的 provider 各一条，覆盖落库、接口返回和旧 provider 降级。
 - 版本节点：v0.3.6。
 
-## 2026-12-09 第 9 轮 A 线补丁
+## 第 9 轮 A 线补丁
 
 ### P64 评估样本目录被 `.gitignore` 的 `data/` 吞掉
 - 现象：`evaluation/data/*.pdf` 放好后 `git status` 看不到，提交会漏样本。
@@ -57,7 +106,7 @@
 - 预防：加进测试用例——本地监听器 + 关闭端口制造失败，三种 URL 形态各跑一次并核对 body 与退出码。
 - 版本节点：v0.3.5。
 
-## 2026-12-09 第 9 轮：真实报告脱敏验证
+## 第 9 轮：真实报告脱敏验证
 
 ### P62 巡检脚本把 Redis ping 的 true 当成失败
 - 现象：`ops-check.ps1` 的 Redis 项始终 FAIL，实际输出是 `1`。
@@ -94,7 +143,7 @@
 - 预防：落地 `tools/mask_credit_report.py`；真实报告必须先本地脱敏、校验通过再进链路；不得把真实报告送百度 OCR 除非另行授权。
 - 版本节点：v0.3.1。
 
-## 2026-12-09 第 8 轮：欠债清理
+## 第 8 轮：欠债清理
 
 ### P57 每页落块后担保/追偿记录重复
 - 现象：改为每页一块后，同一任务担保 8 条、追偿 4 条，比基线翻倍。
@@ -117,7 +166,7 @@
 - 预防：无管理员权限时优先用启动文件夹；脚本不硬编码密码。
 - 版本节点：v0.3.0。
 
-## 2026-12-09 第 7 轮：抽取分批
+## 第 7 轮：抽取分批
 
 ### P54 启动脚本里的 NGINX 变量让 nginx 起不来
 - 现象：`tools\start-backend.bat` 提示 started，但 8011 不监听；`error.log` 报 `invalid socket number ... in NGINX environment variable`。
@@ -169,7 +218,7 @@
 - 版本节点：v0.2.8。
 
 
-## 2026-12-09 第 4 轮开工前已知问题
+## 第 4 轮开工前已知问题
 
 ### P47 Redis 重启后本地 token 全部失效
 - 现象：重启 WSL Redis 后，壳接口返回 401，健康检查期间还出现 503。
@@ -227,7 +276,7 @@
 - 预防：上线检查单里保留 OCR 授权为阻断项，未完成不得接真实用户。
 - 版本节点：PII v0.2.6；OCR 授权待定。
 
-## 2026-12-08 壳接中台（第 3 轮）
+## 壳接中台（第 3 轮）
 
 ### P39 新增 H5 分包在运行中的 dev server 不生效
 - 现象：访问新页面时 URL 一闪后回到首页；Vite 日志报 `Failed to resolve import "./pages-modules/credit_recognition/index.vue"`。
@@ -250,14 +299,14 @@
 - 预防：下一轮补 `DELETE /v1/reports/{job_id}` 或任务重跑接口，壳侧失败重试走新任务。
 - 版本节点：v0.2.4。
 
-## 2026-12-08 中台 recognition-api
+## 中台 recognition-api
 
 ### P36 UI 流式输出时整页卡死（Chrome 报“此页面没有响应”）
 - 现象：在 UI 里提问后输入框一直显示 `Running...`，随后 Chrome 弹出“此页面没有响应 / 等待 / 退出页面”，页面主线程被占满；后端日志显示 run 已正常结束。
 - 原因：`useChat` 直接把 `stream.messages` 交给渲染，每来一个 token 就重算整段对话并把正在生成的消息整段 Markdown 重新解析；长回答（实测一条 18,885 字）时代价随长度平方增长，主线程饱和。长会话（23,205 字提问 + 18,885 字回答）叠加后更明显。
 - 处理：`useChat.ts` 对流式消息做节流——流式中每 150ms 采样一次渲染，`isLoading` 结束后立即对齐最终消息；其余逻辑（提交、停止、interrupt）不变。
 - 预防：大文本流式渲染必须节流或分段；验收用例要包含“上万字回答 + 长会话历史”，不能只测两句短问答。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P35 向量抽取链路不落核心字段、复用索引时会漏抽明细
 - 现象：`mode=rag` 任务的 `summary.report` 数据完整，但 `fields` 表 10 个核心字段全是 `value=NULL / status=missing / confidence=0.0 / page=NULL`；用 `reprocess_job.py` 复用已有任务重跑时，信贷账户从 15 条掉到 9 条，勾稽告警“信贷账户数 15 与明细条数 9 不一致”。
@@ -271,56 +320,56 @@
   3. `add()` 仅在索引文件存在时才读取旧索引，重建时直接新建。
   4. 新增 `scripts/reprocess_job.py`：提示词或 Schema 变更后按向量库重跑已有任务，不必重新上传 PDF。
 - 预防：提示词/链路改动后必须同时断言“`fields` 10 项非空”和“明细条数 = 概要条数”，只验证报告 JSON 不算通过；上下文拼装只允许用整页原文，工具目录变更要跑 `pytest` 并核对 `chunks` 数。已落成 S65 用例与 `reprocess_job.py` 回归入口。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P34 按板块 top-k 检索导致明细被截断
 - 现象：改成“向量库检索后抽取”的第一版，15 页样本只抽出 6 个信贷账户、2 条担保，术语只剩 4 条。
 - 原因：每个板块只取 top-4 块，信贷明细横跨 10 多页、每页多块，排名靠后的账户页被截掉。
 - 处理：`rag_extract.build_context` 改为按该任务块总数检索（`top_k = chunks 总数`），按页码去重后拼上下文（上限 6 万字），仍全部经 FAISS/BM25 检索得到；重跑后恢复 15/2/4/10/12/5/17。`mode=rag` 落库，索引不可用自动回退全文。
 - 预防：检索式抽取不能按“每板块固定 top-k”覆盖长表格；按文档规模调整召回量，并用“明细条数 vs 概要”勾稽做回归断言。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P33 Agent 递归 100 次、界面一直转圈
 - 现象：UI 提问后一直跑，最终报 `GraphRecursionError: Recursion limit of 100 reached`；日志里 `/v1/search` 连续 20+ 次 `422`。
 - 原因：模型给 `search_report` 传了超出接口范围的 `top_k`（接口限制 1–20）或空 query，中台返回 422；Agent 把错误当可重试，反复调用直到递归上限。
 - 处理：在 `agent.py` 两个检索工具入口夹紧参数（`top_k` 夹到 1–20 / 1–10，query 去空并截到 200 字），不让非法值到达中台。重启后实测同一问题 5 条消息内结束，无 422、无递归。
 - 预防：工具边界先做参数校验，非法值在本地修正，不把 4xx 当可重试；UI 侧遇到 4xx 应直接返回错误而不是继续调工具。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P32 OCR 只存了整页文本，没有把原始 JSON 交给模型
 - 现象：用户要求“上传 PDF → 百度 OCR → 识别后的 JSON → DeepSeek 分析”，但之前 `BaiduOCRProvider` 只把 `words_result` 拼成整页文本存 `pages`，OCR 的 `probability` / `location` 全部丢弃，也没有独立脚本可单跑。
 - 原因：OCR 适配层按“给抽取提供文本”设计，接口只返回 `{页码: 文本}`；主流程沿用原文拼接提示词。
 - 处理：`BaiduOCRProvider` 新增 `ocr_pdf_json`（`pdf_file` + `pdf_file_num` + `probability=true`，返回 `words/probability/location`）；新增 `scripts/ocr_json_pipeline.py`，先落原始 OCR JSON，再把逐行 JSON（page/min_conf/lines）交给 DeepSeek，输出 Schema 2.2 报告。复跑 S62：15/2/4/10/12/5/18，0 警告，prompt 15,828 token。
 - 预防：涉及“原始响应”的需求，先落原始 JSON 再谈解析；脚本输出固定两份文件（`*_ocr.json`、`*_report.json`），避免只留加工结果。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P31 提示词硬性“每类最多 10 条”导致明细被截断、勾稽全红
 - 现象：15 页公开样本识别结果只有 380 行，`credit_details`/`query_records` 各 10 条，和概要的 15 账户、13 查询对不上，3 条勾稽警告把汇总字段打成 `uncertain`；用户反馈“JSON 只有两百多行，明显不对”。
 - 原因：`extract.py` 的旧版用户提示词（已删除）写着“各最多 10 条、总输出不超过 3000 字”，模型严格照做；同时担保责任/被追偿没有独立数组，只能混进 `credit_details`，条数天然对不上。
 - 处理：删掉条数/字数上限，改为“有多少条输出多少条，不得省略、截断、合并”；Schema 升到 2.1，新增 `recovery_records`（被追偿）与 `guarantee_records`（担保责任），勾稽直接比对这两个数组。复跑 S58：15/2/4 条、查询 12 条、0 警告、499 行；后续 S59 扩到 Schema 2.2（账户 19 键 + `glossary`）。
 - 预防：明细完整性写进 skill 且要求“汇总=明细条数”；新增 `test_guarantee_count_checked_against_guarantee_records`；每次改提示词/ skill 后必须重启 8021 并用公开样本复跑，检查 `warnings` 是否为 0。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P30 装完 sentence-transformers 后测试卡死，全量从 10 秒变 8 分钟
 - 现象：依赖装好后 `pytest -q` 长时间无输出、CPU 持续占用；单个 `test_extract.py` 用例也卡住。
 - 原因：测试默认 `EMBEDDING_MODEL=BAAI/bge-m3` 是远程仓库 ID，`SentenceTransformer` 初始化时尝试联网下载/重试；本机到 HuggingFace 不通，卡在重试与 DNS 超时。
 - 处理：`BGEM3Embedder._ensure_model` 先判断模型名是否为本机目录，不是就直接抛 `EmbeddingUnavailable`，请求期不再联网；测试恢复 10 秒、73 passed。
 - 预防：模型只允许本地目录（报告数据不出网，模型也不临时下载）；新增用例 `test_remote_model_id_is_not_downloaded_at_request_time`，断网环境必须能跑全量测试。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P29 httpx INFO 日志把百度 OCR 的 access_token 打进控制台
 - 现象：识别服务日志出现 `POST https://aip.baidubce.com/rest/2.0/ocr/v1/accurate_basic?access_token=24.7fcc...`。
 - 原因：根日志级别 INFO，`httpx` 在 INFO 记录完整请求 URL，令牌在查询串里；脱敏过滤器只覆盖证件号和手机号，不认 URL 参数。
 - 处理：`setup_logging()` 把 `httpx` / `httpcore` 固定为 WARNING；新增 `test_httpx_url_with_access_token_not_logged_at_info`，并做反向验证（改回 INFO 时测试必须变红）。
 - 预防：第三方请求库默认 WARNING；日志里出现 `access_token=`、`token=`、`key=` 一律按事故处理；新增外部接口时先看它的日志级别。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P28 BGE-M3 权重从 hf-mirror 下载只有约 30KB/s
 - 现象：`Invoke-WebRequest` 从 hf-mirror 下 95MB 权重，5 分钟只下 6MB；BGE-M3 约 2.3GB，按此速度要两小时以上。
 - 原因：hf-mirror 对本机连接限速，且 PowerShell 5 的 `Invoke-WebRequest` 大文件吞吐更差；pip 走阿里云约 160KB/s，ModelScope 分片实测约 1.5MB/s。
 - 处理：模型改用 `BAAI/bge-small-zh-v1.5`（24M 参数、512 维、CPU 推理足够快），数字权重改从 ModelScope 用 `curl.exe` 下载到 `data/models/bge-small-zh-v1.5`；约 70 秒完成。
 - 预防：下载大模型先用 `curl -r 0-10485759` 测 10MB 的实际速度再决定源；国内优先 ModelScope，hf-mirror 只作备选；不把服务启动依赖放在大模型下载上，没下完就用 BM25 跑通。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P27 前端 hydration 失败：浏览器自动翻译改写 DOM
 - 现象：`localhost:3000` 报 `Hydration failed because the server rendered text didn't match the client`，差异是服务端中文“欢迎来到独立聊天室”与客户端英文 `Welcome to Standalone Chat`，且 `<h1>` 上多出 `_msttexthash` / `_msthash` 属性。
@@ -334,191 +383,191 @@
 - 原因：2024 端口的 `langgraph dev` 是 10:43 启动的旧进程，早于卡 7 对 `agent.py` 的修改；该服务不热加载图定义。
 - 处理：结束旧进程后重启 `langgraph dev --port 2024`，再发同一问题，Agent 正常调用 `get_job_status` / `get_report_fields` / `list_uncertain_fields` 并回答“5000.00 元、第 1 页、无不确定字段”。
 - 预防：改 `agent.py`、提示词或 skill 后必须重启 2024 并重跑冒烟（`/runs/wait` 或 UI 一条问答）；写进 README 与 WORK。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P25 壳健康检查读 .env 报 INI 语法错误并泄露路径
 - 现象：`health.php` 用 `parse_ini_file` 读 `backend/.env`，页面报 `syntax error, unexpected '!' ... on line 12`，并把绝对路径回显到响应里。
 - 原因：CRMEB 的 `.env` 是 ThinkPHP 格式，值里带 `!`、`#` 等字符，不是标准 INI；PHP 警告受 `display_errors` 影响直接输出。
 - 处理：改成逐行解析（识别 `[SECTION]` 与 `KEY = value`，去引号），健康检查恢复正常 200；对外不返回异常细节。
 - 预防：壳侧读 `.env` 一律用框架 `Env` 或自写解析，不用 `parse_ini_file`；线上 `display_errors=Off`，避免路径与堆栈外泄。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P24 200DPI PNG 拼出的扫描测试样本超过上传上限
 - 现象：把 200DPI 页面渲染成 PNG 再插回 PDF，3 页生成 34.8MB，超过 20MB 上传上限，无法用来验证 OCR。
 - 原因：PNG 无损、体积大，逐页嵌入 PDF 后没有再次压缩。
 - 处理：测试样本改为 150DPI JPEG，3 页共 185KB；产品侧 20MB 上限保持不变。
 - 预防：造扫描测试件统一用 JPEG；需要高分辨率时先压缩再嵌入，避免把测试件问题误判成上传逻辑 bug。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P23 faiss-cpu 从 PyPI 直连下载长时间卡住
 - 现象：`pip install faiss-cpu numpy` 停在 17.1MB 的 wheel 下载十余分钟无进展，命令只能转后台。
 - 原因：PyPI 直连在本机网络下不稳定；`--timeout`/`--retries` 对持续低速下载帮助有限。
 - 处理：停止后改用阿里云镜像 `https://mirrors.aliyun.com/pypi/simple/`，`faiss-cpu 1.16.1`、`numpy 2.5.5` 安装成功。
 - 预防：`requirements.txt` 固定依赖；README 记录本次可用镜像与安装命令；大 wheel 安装失败先换镜像，不要反复重试直连。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P22 模型输出为空/被截断导致 JSON 解析失败
 - 现象：真实模型抽取时日志出现 `finish_reason=length`，随后 `LLM_TIMEOUT: 模型输出不是合法 JSON`；`usage` 显示 `reasoning_tokens=8192`，`content` 为空。
 - 原因：`deepseek-flash` 默认开启思考，输出预算先被 reasoning 吃满；`max_tokens=4096/8192` 都不够，content 为空或截断。解析器也只接受纯 JSON，无法处理围栏外夹带的解释文字。
 - 处理：请求体加 `"thinking": {"type": "disabled"}`，关掉思考后同样的提示词 672 token 完成；输出上限保留 8192；提示词限制数组条数与字段长度；解析器兼容 Markdown 围栏与前后解释文字。复跑成功。
 - 预防：抽取类调用固定关闭思考；每次记录 usage（含 reasoning tokens），出现 `finish_reason=length` 记日志；解析器必须有围栏/夹带文字的用例。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P21 模型调用期间查询任务报 database is locked
 - 现象：卡 4 实跑时，任务仍在 `processing`，并发 `GET /v1/jobs/{id}` 返回 500，日志 `sqlite3.OperationalError: database is locked`。
 - 原因：流水线把 `pages` 写入后未提交，就进入耗时十几秒的模型调用；写事务一直占着 SQLite 写锁，状态查询的审计写入拿不到锁。
 - 处理：`replace_pages` 后立即 `commit()`；数据库连接 `timeout` 调到 10 秒；新增“模型调用期间另一连接写库”的回归测试。
 - 预防：耗时外部调用前必须结束数据库事务；连接统一带等待超时；写操作集中在短事务内。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P20 板块切分把“查询记录条数：2”当成标题
 - 现象：卡 4 实跑返回的板块为 `报告头@1、信息概要@1、查询记录@1、信贷交易信息明细@2`，`查询记录` 页码错误。
 - 原因：标题匹配只按关键词包含判断，数据行“查询记录条数：2”长度也在阈值内，被误判为板块标题。
 - 处理：标题行不允许含冒号或数字；默认从“报告头”开始，未命中任何标题时整份归“全文”；新增回归测试。
 - 预防：标题识别必须先排除数据行特征（冒号、数字）；板块切分用例固定断言板块顺序与页码。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P19 电子版短文本页被判为扫描页，走 OCR 后因无密钥失败
 - 现象：卡 3 单测里，含 `credit report page 1`（21 字符）的电子 PDF 上传后任务 `failed`、`OCR_FAILED`，而不是按电子页成功解析。
 - 原因：`OCR_MIN_CHARS` 默认 30，文本长度低于阈值即视为扫描页；测试样本文字过短，触发了 OCR，而本机没有百度密钥。
 - 处理：测试样本文字加长到阈值以上；把“短文本页会走 OCR、阈值可配”写进 README「最容易坏在哪」和 `.env.example`。
 - 预防：规则化到 README 与配置说明；涉及 OCR 的测试必须显式覆盖“文本页不进 OCR”和“扫描页进 OCR”两种情况。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P18 损坏 PDF 上传后临时文件删不掉（WinError 32）
 - 现象：上传 `%PDF-1.7 broken content`，接口返回 500，日志尾部是 `PermissionError: [WinError 32] 另一个程序正在使用此文件`，位置在临时文件 `unlink()`。
 - 原因：PyMuPDF 用文件路径打开损坏 PDF 时抛异常并仍有句柄未释放；Windows 上文件被占用就无法删除，清理代码又把原始错误盖掉。
 - 处理：`inspect_pdf` 改为 `pymupdf.open(stream=path.read_bytes(), filetype="pdf")`，不再持有文件句柄；临时文件清理加 `try/except OSError`，清理失败不覆盖业务错误。修复后损坏文件正确返回 `FILE_CORRUPT`。
 - 预防：Windows 上解析 PDF 一律用字节流；清理临时文件必须容错；损坏 PDF 用例已进 `tests/test_jobs.py`。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P17 首次安装依赖时清华源返回 “No matching distribution”
 - 现象：在 `middle-platform/recognition-api` 建好 `.venv` 后，用清华源安装 `fastapi` 报 `Could not find a version that satisfies the requirement fastapi<1.0,>=0.115 (from versions: none)`，本机 pip 24.3.1。
 - 原因：该次请求清华源未返回可用索引（与 P9 的“镜像未同步”同类），不是版本约束写错。
 - 处理：改用默认 PyPI 安装，成功装到 FastAPI 0.165.2 / uvicorn 0.56.0 / pydantic 2.14.4。
 - 预防：本项目依赖安装命令固定写默认 PyPI（已记进 recognition-api 的 README）；镜像只在验证可用后再用。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 管理端
+## H5 首屏
 
 ### P16 H5 首屏 8–10 秒白屏（误以为样式丢失）
 - 现象：H5 首页打开后长时间只有 Logo、搜索框和底部 TabBar，轮播图、分类图标、商品区空白，看起来像“样式没了”；约 10 秒后才完整。
 - 原因：PHP 内置服务器（`php think run`）单线程，H5 首屏 14 个接口串行排队；单请求还有约 0.75–1 秒的框架启动开销（autoload 80ms + ThinkPHP 初始化约 740ms），累计 8–10 秒。样式本身没有丢，14 个请求最终全部 200。
 - 处理：后端改为 nginx（8011）+ 4 个 php-cgi（9000–9003）轮询，并在 `tools/php84/php.ini` 启用 opcache；启动脚本 `tools/start-backend.bat`。复测 FCP 2.6 秒、商品区 3.7 秒，并发 6 个接口总耗时 1.96 秒。
 - 预防：本地后端统一走 `tools/start-backend.bat`，不再用 `php think run`；首屏验收固定看 FCP 与商品区出现时间，不以“页面有内容”代替。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 管理端
+## 管理端
 
 ### P15 管理端登录后 30 秒超时（内置 MCP 回环）
 - 现象：管理端登录后请求 `/adminapi/aiagent/options` 报 `Maximum execution time of 30 seconds exceeded`，错误定位 `RemoteMcpClient.php:260`；同日 warning 为 `MCP Server 请求失败: Operation timed out after 15000 milliseconds with 0 bytes received`。
 - 原因：`eb_ai_mcp_server` 的 builtin 记录地址为 `http://127.0.0.1:8011/api/mcp`，指向同一个单线程 PHP 内置服务器；`tools` 缓存为空时 `autoSyncBuiltinTools()` 在 Web 请求内发起自调用，服务器被当前请求占住无法响应，候选地址各等 15 秒，累计 30 秒触发 fatal。
 - 处理：用独立 CLI 进程执行 `McpServerServices::syncTools(1)`（临时脚本 + `tools/php.cmd`），把 57 个内置工具写入 `tools` 缓存；复测 `AgentChatService::options()` 耗时 61ms，`tool_count=57`。
 - 预防：内置 MCP 工具缓存为空时不许经 Web 触发同步，必须走 CLI 独立进程；验收固定测 `/adminapi/aiagent/options` 响应 < 1 秒。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 登录页
+## 登录页
 
 ### P14 登录页 814px 下布局溢出、不居中
 - 现象：814px 宽时仍走 `>768` 的 swiper 布局，背景图左溢约 48px，logo 贴右边缘，登录卡片不居中。
 - 原因：响应式断点设得过低，768–1200px 仍启用左侧 swiper；该区间宽度不足以同时容纳 swiper 和表单。
 - 处理：把 `containerSamll`、swiper `v-if`、canvas 背景三处断点统一从 768 改为 1200；814px 下走 `containerBig`，卡片居中。
 - 预防：登录页验收固定测 814/1024/1440 三档；核心前端补丁记录在 WORK.md 的已批准例外。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 收尾环境
+## 收尾环境
 
 ### P13 Redis 不是 Windows 服务且监听 0.0.0.0
 - 现象：Windows `Get-Service` 查不到 Redis；`netstat` 只有 `127.0.0.1:6379`；WSL 内进程为 `redis-server 0.0.0.0:6379`，`protected-mode no`。
 - 原因：Redis 以 WSL 前台进程运行，未注册 Windows 服务；WSL 内默认绑 0.0.0.0。
-- 处理：2026-12-08 已加固：配置文件 `/etc/redis/credit.conf`，绑定 `127.0.0.1`、`protected-mode yes`、32 位随机密码；PHP `PING` 成功，不带密码返回 `NOAUTH`；Windows `127.0.0.1` 可连，LAN 仍不可达。
+- 处理：已加固：配置文件 `/etc/redis/credit.conf`，绑定 `127.0.0.1`、`protected-mode yes`、32 位随机密码；PHP `PING` 成功，不带密码返回 `NOAUTH`；Windows `127.0.0.1` 可连，LAN 仍不可达。
 - 预防：上线前必须换强密码、收紧绑定到 127.0.0.1 或加防火墙；把“绑定地址/密码/防火墙”加入上线检查清单。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P11 WSL Redis 守护进程随 WSL 退出
 - 现象：`redis-server --daemonize yes` 启动后 `PING` 返回 `PONG`，但过一会儿再连就 `Connection refused`。
 - 原因：Redis 是 WSL 里的守护进程，WSL 在命令退出/空闲后整体停止，进程跟着消失；Windows 侧没有 Redis 服务。
 - 处理：改为前台运行 `redis-server ...`，并保持该 WSL 进程不退出；启动命令已写进 README/WORK。
 - 预防：本地启动文档不再使用 `--daemonize yes`；需要开机自启时再单独做 Windows 计划任务。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P12 H5 5173–5175 绑定报 EACCES
 - 现象：H5 启动报 `Error: listen EACCES: permission denied 127.0.0.1:5173`，换 5174 仍报错。
 - 原因：本机系统拒绝 5173–5175 这几个端口绑定；Node 实测 8080/3001/4173 可用。
 - 处理：H5 改用 `npm run dev:h5 -- --port 8080`，地址变为 `http://127.0.0.1:8080/`。
 - 预防：启动前用 Node 绑一次端口；README/WORK 已改为 8080。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 中台接入
+## 中台接入
 
 ### P7 Next dev 用 127.0.0.1 打开时按钮无反应
 - 现象：`http://127.0.0.1:3000` 页面能加载，但“Open Configuration”点击无反应；控制台无 JS 报错；Next 日志提示 `Blocked cross-origin request ... from "127.0.0.1"`，HMR WebSocket 握手失败。
 - 原因：Next 16 dev 默认只允许 `localhost` 作为 dev origin，`127.0.0.1` 的 JS chunk 与 HMR 被拦截，hydration 中断。
 - 处理：改用 `http://localhost:3000`；并在 `next.config.ts` 增加 `allowedDevOrigins: ["127.0.0.1"]`。
 - 预防：README/WORK 写明优先用 localhost；验收时检查按钮 React props 是否存在，不只看页面 200。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P8 LangGraph 在 Windows 缺 colorama 启动失败
 - 现象：`langgraph dev` 启动到日志配置时报 `SystemError: ConsoleRenderer with colors=True on Windows requires the colorama package installed`。
 - 原因：`structlog` 的 ConsoleRenderer 在 Windows 需要 colorama，`langgraph-cli` 未自动带入。
 - 处理：`pip install colorama`，并写入 `requirements.txt`。
 - 预防：Windows 启动验收固定跑一次 `langgraph dev`；requirements 保留 colorama。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P9 依赖安装源与 peer 依赖冲突
 - 现象：Yarn 官方源长时间卡在 Fetching；npm 报 `@eslint/js@10` 与 `eslint@9` 的 ERESOLVE；pnpm 报 `ERR_PNPM_OTHER_PM_EXPECTED`。
 - 原因：外网源慢；npm 未按 yarn.lock 解析导致 peer 冲突；仓库 `packageManager` 指定 yarn。
 - 处理：前端用 `npm install --legacy-peer-deps --registry=https://registry.npmmirror.com`；后端用官方 PyPI（清华源缺 `deepagents>=0.6.12`）。
 - 预防：安装命令写进 README；新包先查官方源版本，不假设镜像已同步。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P10 模型 ID 与口头名称不一致
 - 现象：约定用 V4.1-Flash，但该 Key 的 `/models` 只返回 `deepseek-flash` 和 `deepseek-v4-pro`，`deepseek-v4.1-flash` 不可直接调用。
 - 原因：供应商公开模型 ID 与产品称呼不一致。
 - 处理：改用 `deepseek-flash`，禁用 `deepseek-v4-pro`；直接对话与 LangGraph 端到端均验证通过。
 - 预防：配置模型前先请求 `/models`；把 ID 映射写进 README/WORK。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
-## 2026-12-08 第 1 轮壳安装
+## 第 1 轮壳安装
 
 ### P1 MySQL root 密码不可用
 - 现象：用户提供的 root 密码登录被拒，无法直接建库。
 - 原因：本机 MySQL root 密码与用户记忆不一致；MySQL 只保存密码哈希，无法反查。
 - 处理：用可连通的账号新建 `crmeb` 库和 `crmeb@localhost` 专用账号，密码只写入 `backend/.env`。
 - 预防：写进规则——新项目统一建专用账号，root 只用于一次性建库，不写入项目文件。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P2 建表报 Invalid default value for 'add_time'
 - 现象：安装到 `eb_system_route` 时失败，提示 `Invalid default value for 'add_time'`。
 - 原因：MySQL 8 默认 `sql_mode` 含 `STRICT_TRANS_TABLES`、`NO_ZERO_DATE`，与 CRMEB 的建表 SQL 不兼容。
 - 处理：执行 `SET PERSIST sql_mode='NO_ENGINE_SUBSTITUTION';` 后重跑安装。
 - 预防：变成自动检查——启动前核对 `@@GLOBAL.sql_mode`，README 与 `WORK.md` 已写明该前置条件。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P3 客户端一次执行多条 SQL 报 1064
 - 现象：`CREATE USER ...; GRANT ...; FLUSH PRIVILEGES;` 一起执行，报 1064，错误位置指向第二条。
 - 原因：客户端把多条语句当成一条发送，未逐条执行。
 - 处理：改为每次只选中一条执行，或使用客户端的“执行脚本”模式。
 - 预防：写进规则——安装文档中的 SQL 一律逐条执行，不整段粘贴。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P4 前端启动路径写错
 - 现象：`crmeb-v8\admin`、`crmeb-v8\view\uni-app` 不存在，npm 报 ENOENT。
 - 原因：实际目录是 `crmeb-v8\frontend\admin` 和 `crmeb-v8\frontend\uni-app`。
 - 处理：按实际目录启动，命令已写入 `WORK.md` 和 `README.md`。
 - 预防：写进规则——启动命令必须先 `Test-Path` 校验目录，文档只写实测过的路径。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P5 Redis 停止后接口静默返回空数据
 - 现象：停止 Redis 后请求 `/api/v2/index`，仍返回 200 和空数据（`fastList: []`、`site_name: ""`），H5 首页空白。
 - 原因：`CacheService::remember` 捕获异常后执行默认值；首页 `getDiyData` 的 catch 只在 APP-PLUS 设置错误态，H5 不处理。
 - 处理：新增 `backend/modules/credit/` 的 RedisGuard，`/api`、`/adminapi` 在 Redis 不可用时返回 503；首页 `getDiyData` 失败设置 `errorNetwork`，PageDesign 显示具体错误并支持重新连接。
 - 预防：S5 回归用例（Redis 停止→503+错误页；恢复→200+首页）；第 2 轮补 `/health`。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。
 
 ### P6 503 被 CORS 预检拦截，页面只显示“请求失败”
 - 现象：后端已返回 503，但 H5 只显示“请求失败”，拿不到“缓存服务不可用”。
 - 原因：503 提前返回未带 CORS 头；OPTIONS 预检也被 RedisGuard 拦成 503，浏览器拦截后续请求。
 - 处理：503 响应加 `AllowOriginMiddleware::corsHeaders()`；OPTIONS 直接返回 200，不查 Redis。
 - 预防：测试用例覆盖带 Origin 的 OPTIONS 与 GET；所有提前返回的错误响应统一带 CORS。
-- 版本节点：未提交（2026-12-08）。
+- 版本节点：未提交。

@@ -1,6 +1,6 @@
 # Credit recognition chain health check + alert.
 #
-# Scheduled every 15 minutes by task CreditRecognitionOpsCheck. Manual run:
+# Scheduled hourly (plus 2 minutes after logon) by task CreditRecognitionOpsCheck. Manual run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops-check.ps1
 # Results go to middle-platform\data\ops\ops-<date>.log (kept 14 days).
 # Failures append to alerts.log and, if OPS_ALERT_WEBHOOK is set, POST to it.

@@ -1,4 +1,4 @@
-# WORK.md
+﻿# WORK.md
 
 ## 交付纪律
 - 每次交付/收尾必须列出“遗漏项”和“欠债表”（含优先级、是否卡上线）；缺少任一项视为本轮未完成。
@@ -29,7 +29,7 @@
 - 已打补丁：`next.config.ts` 增加 `allowedDevOrigins: ["127.0.0.1"]`，解决 127.0.0.1 访问时 JS chunk 被拦截、hydration 失败。
 - 依赖：前端 npm + npmmirror + `--legacy-peer-deps`；后端官方 PyPI；`colorama` 修复 Windows 日志。
 - DeepSeek：`.env` 已配置，模型 ID `deepseek-flash`（不用 `deepseek-v4-pro`）；端到端已验证返回 `OK`。
-- 成本观察（2026-12-09 更新）：问答 Agent 单轮输入 **1236 prompt tokens**（压缩前 7568），系统提示 721 字符；压缩方式见第 10 轮状态。
+- 成本观察：问答 Agent 单轮输入 **1236 prompt tokens**（压缩前 7568），系统提示 721 字符；压缩方式见第 10 轮状态。
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
@@ -38,31 +38,31 @@
   - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
   - 解析（卡 3）：上传后后台逐页抽文本与坐标，文本少于 `OCR_MIN_CHARS`（默认 30）的页走百度 OCR（可切本地 RapidOCR）；结果写 `pages` 表；扫描页无密钥或 OCR 失败时任务 `failed` + `OCR_FAILED`。扫描页逐行 `text` + `confidence`（百度取 `probability.average`，本地取 RapidOCR score）另写 `ocr_lines` 表，`/v1/reports/{id}/blocks` 返回 `ocr_lines` 字段（文本同样打码，含页码/行号/坐标）。
-  - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。Schema 2.2（2026-12-08）：`credit_details` 扩到 19 个键（含 `repayment_status_raw` 原文状态串）、新增 `recovery_records` / `guarantee_records` / `glossary`，明细全量输出；公开样本 15/2/4/12/17 条、0 警告、850 行（S59）。token 预算默认 40000。
+  - 抽取（卡 4）：配置 `DEEPSEEK_API_KEY` 后，按系统提示词 + `skill_credit_report_extract.md` 切分板块并抽取 10 个核心字段；身份证校验位、金额/日期规范化、汇总/明细勾稽、冲突标 `uncertain`；结果写 `reports` / `fields`；非征信输入 `INVALID_INPUT`；模型请求固定 `thinking=disabled`。Schema 2.2：`credit_details` 扩到 19 个键（含 `repayment_status_raw` 原文状态串）、新增 `recovery_records` / `guarantee_records` / `glossary`，明细全量输出；公开样本 15/2/4/12/17 条、0 警告、850 行（S59）。token 预算默认 40000。
   - 检索与样本（卡 6）：**页级父子块**——页内按约 300 字、块间 50 字重叠切子块写 `chunks`，父块直接用 `pages.text` 整页；BGE-M3 + FAISS 建索引，BM25 混合检索；`/v1/search` 返回命中子块 `text` 与同页 `parent_text`。抽取后把 JSON 明细转成 65 条事实句（`section=结构化:*`，`app/units.py`）入同一索引，事实检索优先命中（S61）；旧任务用 `scripts/backfill_units.py` 回填。向量模型不可用时自动降级 BM25；全部字段 `ok` 且无警告的脱敏样本写入 `extract_samples`，样本也可入 `samples.faiss`。
   - 留存与计量（卡 5）：PDF 24h、结果 30 天，启动时与任务结束后清理，删除动作写审计；`usage` 记录模型 token/耗时；`GET /v1/reports` 返回 `usage`。
   - 数据目录 `middle-platform/data/`（SQLite、上传文件、`index/`，已 gitignore）；`/health` 返回服务、数据库、数据边界、向量库、存储驱动。
   - 存储（第 11 轮）：`STORAGE_DRIVER=local|minio`；`app/storage.py` 提供 `LocalStorage` 与 `MinioStorage`（S3 SDK、私有桶、24h 留存删除），`jobs.stored_path` 存 `local:`/`minio:` 引用；MinIO 未安装/未启动时 `STORAGE_DRIVER=minio` 启动即报缺失项。
   - 配置只从环境变量/`.env` 读；非法值启动即报字段名，模型名含 `pro` 直接拒绝；老库自动补 `progress`、`stored_path` 两列。
-- 向量库选型：**FAISS**（`faiss-cpu`，索引文件 + SQLite 存元数据），2026-12-08 按用户要求由 Chroma 变更；卡 6 落地。
-- 向量模型（2026-12-08 启用）：`BAAI/bge-small-zh-v1.5`（512 维，24M 参数，CPU 推理），权重在 `middle-platform/data/models/bge-small-zh-v1.5`（已 gitignore），`.env` 的 `EMBEDDING_MODEL` 指向该**本地目录**。只加载本地权重，请求期不联网下载；目录不存在时自动降级 BM25。来源：ModelScope（hf-mirror 实测约 160KB/s，ModelScope 约 1.5MB/s）。
+- 向量库选型：**FAISS**（`faiss-cpu`，索引文件 + SQLite 存元数据），按用户要求由 Chroma 变更；卡 6 落地。
+- 向量模型（启用）：`BAAI/bge-small-zh-v1.5`（512 维，24M 参数，CPU 推理），权重在 `middle-platform/data/models/bge-small-zh-v1.5`（已 gitignore），`.env` 的 `EMBEDDING_MODEL` 指向该**本地目录**。只加载本地权重，请求期不联网下载；目录不存在时自动降级 BM25。来源：ModelScope（hf-mirror 实测约 160KB/s，ModelScope 约 1.5MB/s）。
 - 旧任务（第 2 轮之前建的任务）`chunks` 没有向量、也没有 `.faiss`，检索默认走 BM25；有 `reports` 的旧任务可用 `python scripts/backfill_units.py [--job-id j_xxx]` 补结构化单元并重建整任务索引，不重跑模型。
 - 日志：`httpx` / `httpcore` 日志级别固定 WARNING，避免百度 OCR 的 `access_token` 随完整 URL 落盘（P29）。
 - 板块标签已知问题：公开样本第 6 页表格里的“本人声明”被当成板块标题，导致第 6–11 页子块的 `section` 标成“声明与异议”（只影响标签，不影响检索命中和 `parent_text`）；已在欠债表记录。
 - RAG 已集成（卡 6）：页内 300 字子块写 `chunks`（父块=整页 `pages.text`）；嵌入器 + FAISS 每任务索引 + BM25 混合检索，`POST /v1/search` 返回页码、子块 `text` 与整页 `parent_text`；向量模型未安装时自动降级 BM25。
-- 抽取也走向量库（2026-12-08，S64）：索引建好后由 `rag_extract.build_context` 按块总数检索、按页去重拼上下文，再交模型出报告，`reports.summary.mode=rag`；索引不可用或上下文不足时自动回退全文抽取。开关 `RETRIEVAL_EXTRACT`（默认 true）。
+- 抽取也走向量库（S64）：索引建好后由 `rag_extract.build_context` 按块总数检索、按页去重拼上下文，再交模型出报告，`reports.summary.mode=rag`；索引不可用或上下文不足时自动回退全文抽取。开关 `RETRIEVAL_EXTRACT`（默认 true）。
 - Agent（卡 7）：`deepagent-backend/agent.py` 只加载问答提示词 `prompts/agent_chat_system_prompt.md`（抽取用长提示词仍供 recognition-api 使用）；工具为 `get_job_status`、`get_report_fields`、`get_report_details`（Schema 2.2 全量明细，S60）、`list_uncertain_fields`、`search_report`、`search_validated_samples`；环境变量 `RECOGNITION_API_BASE` / `RECOGNITION_USER_ID` / `RECOGNITION_API_KEY`。Deep Agents 内置文件/子 Agent 工具通过 HarnessProfile 排除，仅保留 6 个业务工具。
-- 基准评测（卡 7）：`middle-platform/evaluation/benchmark.py`，用 recognition-api 的 `.venv` 跑；关键字段（姓名/证件号/报告编号/报告时间）不一致退出码 1。实测 10/10 字段一致。
+- 基准评测（卡 7）：`middle-platform/evaluation/benchmark.py`（内联 1 个合成样本）与 `recognition-api/evaluation/run_benchmark.py`（按 `benchmark.json` 跑 3 份），任意字段不一致、状态不是 ok、页数/`mode`/明细条数不符时退出码 1。内联样本历史实测 10/10 字段一致。
 - 提示词与长期记忆：`middle-platform/deepagent-backend/prompts/credit_report_extract_system_prompt.md`、`skill_credit_report_extract.md`（Schema 2.0、字段词典、纠错与脱敏规则）；提示词或 skill 改动需重跑同一批用例。
-- OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 2026-12-08 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
+- OCR：默认百度 OCR（`OCR_PROVIDER=baidu`，密钥走 `BAIDU_OCR_API_KEY` / `BAIDU_OCR_SECRET_KEY`），可切本地 RapidOCR；`DATA_BOUNDARY=local` 时配置强制禁止百度。**真实报告送百度前必须取得用户明确授权，未确认前只用合成/脱敏样本。** 已用合成纯图片 PDF 实跑验证（S45）：3 页 `source=ocr`、9/10 字段 `ok`、usage 4206/655 token；密钥只在 `recognition-api/.env`。
 - 上传入口（单份 PDF）：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe scripts\upload_pdf.py 报告.pdf --out result.json`，输出为完整结果 JSON，退出码 0 成功 / 1 任务失败 / 2 参数错误 / 3 服务不可用。
 - OCR JSON 入口（S62）：`python scripts\ocr_json_pipeline.py 报告.pdf --out-dir ..\data\ocr_runs`，百度 OCR 逐页原始 JSON（words/probability/location）落 `*_ocr.json`，再以逐行 JSON（page/min_conf/lines）交 DeepSeek 出 `*_report.json`；独立于主 pipeline，密钥只读 `.env`。
-- 限额（2026-12-08）：SLA 电子件 90 秒、含扫描页 180 秒，超时落 `TASK_TIMEOUT`（504）；单份模型 token 预算 20000，超出只写警告、保留结果。
+- 限额：SLA 电子件 90 秒、含扫描页 180 秒，超时落 `TASK_TIMEOUT`（504）；单份模型 token 预算 20000，超出只写警告、保留结果。
 - 壳健康检查：`http://127.0.0.1:8011/health.php` 返回 `{status, database, redis}`，异常 503；只报可用性，不返回连接信息。
-- Agent UI 联调（2026-12-08，S51/S60）：`localhost:3000` + `127.0.0.1:2024` + assistant `credit` 问答通过；`langgraph dev` 会通过 WatchFiles 监听 `agent.py` 自动重载，但改工具或提示词后仍以重启 2024 并重跑一条问答为准确认。本地测试要设 `RECOGNITION_USER_ID` 与任务归属一致（S60 设为 `public-sample-6`）。
+- Agent UI 联调（S51/S60）：`localhost:3000` + `127.0.0.1:2024` + assistant `credit` 问答通过；`langgraph dev` 会通过 WatchFiles 监听 `agent.py` 自动重载，但改工具或提示词后仍以重启 2024 并重跑一条问答为准确认。本地测试要设 `RECOGNITION_USER_ID` 与任务归属一致（S60 设为 `public-sample-6`）。
 - UI 补丁：`deep-agents-ui/src/app/layout.tsx` 的 `<html>` 加 `translate="no"` 与 `notranslate` meta，防止 Edge/Chrome 自动翻译改写 DOM 导致 hydration 报错（P27）；该目录是独立 git 仓库，补丁为本地改动。
 
-## 环境事实（2026-12-07 实测）
+## 环境事实（实测）
 - 系统：Windows，PowerShell 5。
 - 壳源码：`crmeb-v8/`（CRMEB v8.0，默认分支，工作区干净）。
 - 壳技术栈：PHP 8.2–8.4（默认 8.4）+ ThinkPHP 8；管理端 Vue 3 + Vite；移动端 uni-app。
@@ -70,7 +70,7 @@
 - PHP 扩展：已启用 curl、fileinfo、gd、mbstring、mysqli、openssl、pdo_mysql、zip、redis；bcmath 与 SimpleXML 内置。
 - Composer：`tools/composer.phar`，2.11.3；后端 `vendor/` 已完成安装。
 - MySQL：本机 **8.0.30** 已在 3306 运行（`MySQL80` 服务，自动启动）。业务库 `crmeb`，专用账号 `crmeb`，密码只写在 `backend/.env`；全局 `sql_mode=NO_ENGINE_SUBSTITUTION`（已 `SET PERSIST`，否则建表报 `Invalid default value for 'add_time'`）。
-- Redis：WSL2 Ubuntu-22.04 内 **6.0.16**，配置文件 `/etc/redis/credit.conf`，绑定 `127.0.0.1:6379`，`protected-mode yes`；密码在 `backend/.env` 的 `REDIS_PASSWORD`（2026-12-08 已从 123456 换成 32 位随机密码，不写进文档）。
+- Redis：WSL2 Ubuntu-22.04 内 **6.0.16**，配置文件 `/etc/redis/credit.conf`，绑定 `127.0.0.1:6379`，`protected-mode yes`；密码在 `backend/.env` 的 `REDIS_PASSWORD`（已从 123456 换成 32 位随机密码，不写进文档）。
   - 启动：`wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-server /etc/redis/credit.conf"`（前台运行，需保持进程）。
   - 复核：Windows 侧 127.0.0.1:6379 可连；LAN `192.168.1.13:6379` 与 WSL IP `172.17.7.65:6379` 均不可达；无 portproxy/防火墙放行。
   - 旧密码已弃用；壳的 PHP 用 `.env` 新密码 `PING` 成功，不带密码返回 `NOAUTH`。
@@ -79,22 +79,22 @@
 - Docker：未安装，不使用。
 - 安装结果：CRMEB 安装向导已完成，144 张表、1 个管理员、22 个插件；`backend/public/install.lock` 已生成。本地默认管理员 `admin / crmeb.com`，上线前必须改。
 
-## 当前状态（2026-12-08）
+## 当前状态
 
 - 第 1 轮壳已跑通：后端 8011、管理端 1619、H5 8080 同时在线；全量重启后三端仍返回 200。
-- 收尾复跑（2026-12-08）：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
-- 第一轮已关轮：遗漏项已于 2026-12-08 逐条核对归档（见 `spec.md`）；根仓库同日建仓并打 tag `v0.2.0`。
+- 收尾复跑：8011/1619/8080/3000 均 200；中台 2024 `/ok` 正常；Redis PONG。
+- 第一轮已关轮：遗漏项已于 逐条核对归档（见 `spec.md`）；根仓库同日建仓并打 tag `v0.2.0`。
 - 版本库：根目录 `Credit Identification` 是 git 仓库，首个提交 `6df735d`；`.gitignore` 忽略 `crmeb-v8/`、`middle-platform/deep-agents-ui/`（各自带独立 git）、`middle-platform/data/`、`**/.venv`、`**/node_modules`、`**/.env` 与 `tools/` 下二进制压缩包。
 - 管理端登录成功，进入 `/admin/index`；H5 首页跳转 `/pages/index/index`，主要接口无 500。
 - 登录页窄屏修复：断点 768→1200；814px 下 swiper 隐藏、卡片居中、无横向溢出、logo 正常；宽屏仍保留 swiper。
-- 管理端 30 秒超时已修复（2026-12-08）：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。
-- H5 首屏已提速（2026-12-08）：后端换成 nginx + 4 个 php-cgi 并启用 opcache；H5 FCP 2.6 秒、商品区 3.7 秒；样式完整，无丢失。
+- 管理端 30 秒超时已修复：`eb_ai_mcp_server` 内置记录 `tools` 缓存为空，`/adminapi/aiagent/options` 触发 Web 内自调用同一单线程 PHP 服务形成回环；已用独立 CLI 进程同步 57 个内置工具，options HTTP 200 / 1.01 秒（CLI 直调 61ms）。
+- H5 首屏已提速：后端换成 nginx + 4 个 php-cgi 并启用 opcache；H5 FCP 2.6 秒、商品区 3.7 秒；样式完整，无丢失。
 - S1–S8 全部通过；S5 修复后复验：Redis 停止时 API 503 + 页面“缓存服务不可用，请稍后重试”+“重新连接”，恢复后首页正常。
 - 文档已补：`README.md`、`problem.md`、`验证记录.md`、业务/产品/技术/接口四段、遗漏项清单、收尾与欠债表。
 - 中台骨架已启动：UI 3000、LangGraph 2024、assistant `credit`；DeepSeek `deepseek-flash` 端到端通过。
 - **第 2 轮开工前必须提醒（高优先级）**：确认 DeepSeek Flash（`deepseek-flash`）的数据边界（报告原文能否出内网、脱敏/授权/留存）；当前轮不处理。
 
-## 第 3 轮状态（2026-12-08）
+## 第 3 轮状态
 
 - 壳侧新增独立模块 `crmeb-v8/backend/modules/credit_recognition/`（Controller / Service / Client / DAO / Model），只通过 HTTP 调中台；`backend/app/`、`backend/crmeb/`、`backend/driver/` 零改动。
 - 接口：`POST /api/v2/credit/upload`、`GET /api/v2/credit/job/{job_id}`、`GET /api/v2/credit/report/{job_id}`、`GET /api/v2/credit/quota`，均需登录。
@@ -104,13 +104,15 @@
 - 验证：S68–S77 全部通过；实测任务 `j_fca9b609107d422b`（成功）、`j_fda6de2c785a4720`（失败退次）。
 - 操作注意：已在运行的 H5 dev server 需重启一次才能识别新增分包；H5 是 history 路由（URL 不带 `#`）。
 
-## 第 10 轮状态（2026-12-09，质量线）
+## 第 10 轮状态（质量线）
+
+规格：`docs/第10轮规格.md`（v0.3.6）。
 
 - #4 提示词瘦身：问答 Agent 改用 721 字符专用提示词（约束/页码/打码/工具规则保留），并用 `HarnessProfile` 排除内置 `ls/read_file/write_file/edit_file/glob/grep/execute/task` 与默认通用子 Agent。单轮输入 7568 → **1236** tokens；真实问答回归（任务 `j_9d95c531059345e2`）调 `get_job_status` + `get_report_fields`，答案含页码、PII 打码、uncertain 提示。
 - #9 OCR 行置信度：新增 `ocr_lines` 表（页码/行号/文本/置信度/坐标），百度 `probability.average` 与本地 RapidOCR `score` 均落库；`GET /v1/reports/{id}/blocks` 新增 `ocr_line_count`、`ocr_lines` 字段，文本照样打码；旧 provider 无逐行能力时自动降级，不影响任务状态。
 - 测试：recognition-api 105 passed（新增 3 条），deepagent-backend 8 passed（新增 2 条提示词/工具守卫）。
 
-## 第 11 轮状态（2026-12-10，外部依赖适配层）
+## 第 11 轮状态（外部依赖适配层）
 
 - 壳侧新增 `provider/`：`PaymentProvider`、`SmsProvider`、`Factory`；mock 与真实实现各一套，`.env` 的 `PAY_DRIVER` / `SMS_DRIVER` 一行切换。
 - 支付：次数包、订单、回调流水、短信审计四张表；状态机 `pending → paying → paid → refunded`；HMAC-SHA256 验签、±300 秒时间窗、nonce 防重放、`notify_id` 唯一键 + 行锁 + 事务；支付成功与次数入账同事务，退款只在次数未使用时允许。
@@ -120,49 +122,38 @@
 - 解耦检验：`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config` 对模块零引用；模块 PHP lint 全过；未登录访问新接口 401，回调坏签名 HTTP 401。
 - 验收脚本：`crmeb-v8/backend/modules/credit_recognition/scripts/verify_billing.php`，14 项全过。
 - 真实边界：无商户号/短信账号，微信支付与阿里云短信只做配置校验 + 离线签名测试；MinIO 用 Fake 客户端测通，未起真实 MinIO 服务。
+- 收尾复跑：recognition-api `pytest -q` 110 passed；deepagent-backend `pytest tests -q` 8 passed；模块 35 个 PHP 文件 lint 0 失败；核心目录（`backend/app`、`backend/crmeb`、`backend/driver`、`backend/config`）diff 为 0；`verify_billing.php` 14 项全过；`run_benchmark.py` 3/3 PASS（含 1 份本地脱敏真实样本）；H5 构建产物 4 页（index/result/packages/pay）。
+- H5 浏览器点击全流程：用 mock 短信 `123456`、mock 支付从登录点到退款，余额 1→2→1，订单状态 已支付→已退款，无残留扣次。
+- 小程序：`ocr_lines` 结果页逐行展示（按页翻页、置信度低于 90% 标红）；“我的”页新增“征信识别”入口；`manifest.json` 写入正式 appid `wx981b086f407a0b19`，构建产物 `dist/dev/mp-weixin` 不再是 `touristappid`。
+- 真机验证：预览扫码后，手机上传 `masked-real.pdf` 识别成功，字段、明细、查询记录、原文按页、OCR 逐行均正常。
+- 小程序选文件：隐私指引未生效时真机报 `api scope is not declared`；演示构建临时把 `__usePrivacyCheck__` 设为 `false` 绕过，发布前必须改回 `true` 并实现自定义隐私弹窗（欠债 #41）。
+- 本地启动：`tools/start-backend.bat` 修复 NGINX 环境变量冲突与中文注释问题，一次拉起 8011 + 8021；后台无窗口启动方式见 `tools/run-services-hidden.ps1`。
+- 导出 PDF：当前只导 1 页摘要（核心字段 + 风险解读 + 免责声明），不含明细与 OCR 原文；完整导出列为优化 #42。
 
-## 欠债表（2026-12-10）
+
+## 欠债表（未解决）
 
 | # | 项 | 优先级 | 卡上线 | 计划/状态 |
 |---|---|---|---|---|
-| 1 | 微信小程序端未编译 | P1 | 否 | 已完成（v0.2.7，appid 待填） |
-| 2 | 支付/短信/对象存储未配置 | P0 | 是 | mock 支付/短信已完成；MinIO 适配完成但未起真实服务；真实商户号/短信账号未接 |
-| 3 | Redis 无开机自启 | P3 | 否 | 已完成（v0.3.0，登录启动项 + 幂等脚本） |
-| 4 | Deep Agent prompt tokens 偏高 | P3 | 否 | 已完成（v0.3.6，7568→1236，单轮 <2000） |
-| 5 | 中台 `DELETE /v1/reports/{job_id}` 未实现 | P0 | 是（合规） | 已完成（v0.2.5） |
-| 6 | 百度 OCR 真机只验合成件 | P0 | 是 | 已完成（v0.3.3，脱敏真实版式扫描件 OCR + 抽取通过） |
-| 7 | 本地 RapidOCR 未安装 | P3 | 否 | 需要时装 |
-| 8 | `section` 板块标签误判（第 6–11 页） | P2 | 否 | 已完成（v0.2.8，去掉单元格关键词 + 中文序号） |
-| 9 | OCR 行置信度未落库 | P2 | 否 | 已完成（v0.3.6，ocr_lines 表 + blocks 接口） |
-| 10 | 旧任务无向量索引 | P2 | 否 | 已完成（v0.3.0，回填 7 个任务） |
-| 11 | 聊天展示原始 PII | P0 | 是 | 已完成（v0.2.6，工具输出统一打码） |
-| 12 | 前端未接 19 键明细/术语/原文块 | P1 | 否 | 已完成（v0.2.7，10 板块 + 原文按页） |
-| 13 | 结构化 completion 接近 8192 上限 | P2 | 否 | 已完成（v0.2.8，五组细分批 + 合并去重） |
-| 14 | 超 20 页报告提示词截断 | P2 | 否 | 已完成（v0.3.0，按页落块 + 单块超限再切） |
-| 15 | 壳 `/health.php` 503 分支未复测 | P3 | 否 | 已完成（v0.3.0，503/200 双向验证） |
-| 16 | 同文件失败后无法重试（中台哈希幂等） | P0 | 否 | 已完成（v0.2.5，同哈希失败任务重置重跑） |
-| 17 | 导出 PDF / 风险解读 | P1 | 否 | 已完成（v0.2.5，规则解读 + PDF） |
-| 18 | 管理端复核台 | P1 | 否 | 已完成（v0.2.6，列表/详情/标记复核） |
-| 19 | H5 导出真实点击下载 | P1 | 否 | 已完成（v0.2.6，下载 5,934 字节 PDF） |
-| 20 | 小程序 appid/合法域名未配置 | P1 | 是（上线） | 需你提供 appid 与域名 |
-| 21 | 小程序未真机验证 | P1 | 是（上线） | 需微信开发者工具与真机 |
-| 22 | 单个超大板块（50+ 账户）未按账户再切 | P2 | 否 | 已完成（v0.3.0，单页超限按行切） |
-| 23 | 普通管理员复核权限未配置 | P2 | 否 | 已完成（v0.3.0，征信复核员角色 + reviewer 账号） |
-| 24 | 真实微信支付/阿里云短信账号未接 | P1 | 否（演示项目） | 需企业主体与密钥；代码/配置校验已就绪 |
-| 25 | 真实 MinIO 服务未联调 | P2 | 否 | 有 Docker 或 minio.exe 后一条命令启动，再用 `STORAGE_DRIVER=minio` 复测 |
-| 24 | 真实版式标题识别：机构查询记录明细、说明页 | P2 | 否 | 已完成（v0.3.2） |
-| 25 | OCR 表格/行重建（扫描件抽取为空） | P1 | 否 | 已完成（v0.3.3，accurate 坐标 + 行合并） |
-| 26 | 数据库无自动备份与恢复演练 | P0 | 是 | 已完成（v0.3.4，每日 03:00 + 保留 7 份 + 恢复校验） |
-| 27 | 权限脚本不能重复安装 | P2 | 否 | 已完成（v0.3.4，菜单/节点/角色幂等） |
-| 28 | 无 chunks 旧任务残留 | P3 | 否 | 已完成（v0.3.4，归档后删除 8 个） |
-| 29 | 无真实报告基准集与评测脚本 | P2 | 否 | 已完成（v0.3.4，模板 + run_benchmark.py） |
-| 30 | 无监控/告警/日志轮转 | P1 | 是 | 已完成（v0.3.4，巡检 + 告警 + 轮转） |
-| 31 | H5/管理端未用脱敏真实报告复测 | P1 | 否 | 已完成（v0.3.4，明细 4/查询 4，字段脱敏） |
-| 32 | 管理端复核详情只有汇总，无信贷明细/查询记录表 | P2 | 否 | 已完成（v0.3.5，15/12 条浏览器复测） |
-| 33 | 告警 webhook 只发通用 `{"text"}`，飞书/企微不收 | P2 | 否 | 已完成（v0.3.5，按 host 自动适配 + 反向验证） |
-| 34 | 基准集只有 1 份脱敏真实报告 | P2 | 否 | 已完成（v0.3.5，3 份：1 真实 + 2 合成，3/3 PASS） |
+| 41 | 小程序隐私授权弹窗未实现 | P1 | 是 | 演示构建 `__usePrivacyCheck__: false`；发布前改回 `true`，按 `wx.onNeedPrivacyAuthorization` + `open-type="agreePrivacyAuthorization"` 实现弹窗并回归选文件 |
+| 20 | 正式 appid 与备案 HTTPS 域名 | P2 | 是 | appid 已写入；合法域名与备案域名仍缺，真机只能走“开发调试”跳过校验 |
+| 21 | 小程序真机预览依赖手动扫码 | P3 | 否 | 已完成一次真机验证；后续回归仍需人工扫码 |
 
-## 第 9 轮状态（2026-12-09，已完成验证）
+已完成项按轮次保留在各轮状态里，不在欠债表重复。
+
+## 优化表（演示级已完成，可选增强）
+
+| # | 项 | 优先级 | 说明 |
+|---|---|---|---|
+| 24 | 真实微信支付/阿里云短信账号 | P3 | mock 已覆盖验签、幂等、状态机、频控与退款，演示项目视为完成；接真实账号需企业资质 |
+| 25 | 真实 MinIO 服务联调 | P3 | 适配层与 Fake 客户端已测通；有 Docker 或 minio.exe 时切 `STORAGE_DRIVER=minio` 复测 |
+| 7 | 本地 RapidOCR | P3 | 当前默认百度 OCR；离线场景需要时再装 |
+| 39 | 基准真实样本进入 CI | P3 | 3 份基准本地可跑 3/3；`masked-real.pdf` 按 `.gitignore` 只留本地 |
+| 40 | 生产上线配置 | P2 | 备案 HTTPS 域名；公众平台配 request/uploadFile/downloadFile 合法域名；《用户隐私保护指引》已提交审核，生效后仍需实现自定义弹窗（见欠债 #41） |
+| 42 | 导出完整报告 PDF | P3 | 当前导出为 1 页摘要；要含明细与 OCR 原文需另开需求，并评估敏感信息暴露面 |
+| 43 | 本地 mkcert HTTPS 演示 | P3 | 只用于 H5；小程序不认自签证书，仍走开发者工具调试模式 |
+
+## 第 9 轮状态（已完成验证）
 
 - 真实个人报告（3 页文字版）只在本地脱敏后处理，未送百度 OCR；抽取仅调用 DeepSeek。
 - 脱敏工具 `tools/mask_credit_report.py`：5 处黑框，原值残留 0、姓名行残留 0、元数据清空。
@@ -173,13 +164,13 @@
 - 真实报告任务跑完即删，uploads/index 清零；报告原文不写入仓库。
 - 上线前六项收口：备份/恢复演练、权限脚本幂等、无 chunks 旧任务清理、基准模板与评测、H5/管理端真实报告复测、监控/告警/日志轮转，全部完成（v0.3.4，记录 S118–S123）。
 - 备份：`scripts/backup_db.py`（默认保留 7 份）+ 计划任务 `CreditRecognitionBackup` 每日 03:00；恢复校验 `--restore-check-only`。
-- 监控：`tools/ops-check.ps1` 每 15 分钟检查 8021/8011/8080/1619/Redis/备份任务；失败写 `middle-platform\data\ops\alerts.log`，可选 `OPS_ALERT_WEBHOOK`。
+- 监控：`tools/ops-check.ps1` 每小时（登录后 2 分钟再跑一次）检查 8021/8011/8080/1619/Redis/备份任务；失败写 `middle-platform\data\ops\alerts.log`，可选 `OPS_ALERT_WEBHOOK`。
 - 日志：中台 `middle-platform\data\logs\recognition.log`（5MB × 5 进程内轮转）；壳日志由 `tools/rotate-logs.ps1` 每日 03:30 压缩归档（7 天转存，30 天清理）。
 - 复测：H5 明细 4/查询 4、姓名与证件号显示 `—`；管理端复核详情信贷账户 4/查询记录 4；任务已删、uid1 余额 0。
-- A 线补丁（v0.3.5，2026-12-09）：删除旧测试任务 `j_fca9b609107d422b`（中台 + 壳表）；`tools/ops-check.ps1` 告警按地址自动适配飞书/企微/通用并做反向验证；管理端复核详情新增“信贷明细/查询记录”两张表（15/12 条浏览器复测通过）；基准集扩到 3 份（脱敏真实 + 2 份合成，`evaluation/benchmark.json`）3/3 PASS。
+- A 线补丁（v0.3.5）：删除旧测试任务 `j_fca9b609107d422b`（中台 + 壳表）；`tools/ops-check.ps1` 告警按地址自动适配飞书/企微/通用并做反向验证；管理端复核详情新增“信贷明细/查询记录”两张表（15/12 条浏览器复测通过）；基准集扩到 3 份（脱敏真实 + 2 份合成，3/3 PASS）；`benchmark.json` 与 2 个合成 PDF 在 `recognition-api/evaluation/` 入库，脱敏真实样本只留本地。
 - 基准样本目录用 `evaluation/fixtures/`（`data/` 会被 recognition-api 的 `.gitignore` 忽略）；合成样本 `source=synthetic`，3 页小样本按设计回退 `mode=llm`。
 
-## 第 8 轮状态（2026-12-09，已完成）
+## 第 8 轮状态（已完成）
 
 - 板块按页落块：`split_sections` 每页 flush，页码不再错位；单页超限再按行切，覆盖 50+ 账户场景。
 - 担保/追偿去重按核心业务键，容忍 `open_date` 缺失与别名（`claim_receipt_date` 等）。
@@ -188,19 +179,19 @@
 - Redis 登录启动项：`tools/start-redis.ps1` + 启动文件夹 `credit-identification-redis.cmd`（无管理员权限）。
 - 普通管理员：角色「征信复核员」（菜单 6951–6954）+ 账号 `reviewer`；复核列表/详情/保存均验证通过，非复核菜单不可见。
 - 全链路：壳上传→扣次数→完成→报告 15/2/4/10/12/4/18，原文块 3038；测试任务已删除。
-- 验收：`pytest -q` 97 passed；规格见 `docs/第8轮规格.md`。
+- 验收：`pytest -q` 97 passed；规格见 `docs/第08轮规格.md`。
 - 仍未处理：支付/短信/对象存储、真实 OCR 授权、小程序 appid/真机、RAG 精选与 Rerank、Deep Agent 提示压缩、RapidOCR。
 
-## 第 7 轮状态（2026-12-09，已完成）
+## 第 7 轮状态（已完成）
 
 - completion 分批：头部、信贷明细、担保/追偿、公共/查询、声明、术语共 6 批；单批最大 5,463 tokens，均 < 8,192。
 - 合并去重按业务键与字段别名处理，真实任务结果 15 / 2 / 4 / 10 / 12 / 4 / 18，`warnings=[]`。
 - 声明按全页关键词扫描，页码修正为 2/6/9/13；板块标题支持中文序号，去掉“本人声明/异议标注”误判。
 - 验收：`pytest -q` 95 passed；`reprocess_job.py` 落库与向量单元重建成功；记录见 S98–S102。
 - 全链路复测：新 PDF 上传（6 批、usage 50,399/9,008）、壳接口、H5 真实登录均通过，结果 15/2/4/10/12/4/18；文字版样本 OCR 页=0。
-- 规格：`docs/第7轮规格.md`。
+- 规格：`docs/第07轮规格.md`。
 
-## 第 6 轮状态（2026-12-09，已完成）
+## 第 6 轮状态（已完成）
 
 - 结果页接通中台完整 `report`：报告信息、个人信息、信贷汇总、信贷明细（15×19）、追偿、担保、公共记录、查询、声明、术语表。
 - 新增 `GET /api/v2/credit/blocks/{job_id}`，结果页“原文按页”共 15 页，可翻页。
@@ -208,17 +199,17 @@
 - 验收：S93–S97 通过；未配 appid/合法域名，未真机验证。
 - completion 分批留第 7 轮。
 
-## 第 5 轮状态（2026-12-09，已完成）
+## 第 5 轮状态（已完成）
 
-- 打包范围：聊天 PII 打码、管理端复核台、H5 导出真实点验；规格见 `docs/第5轮规格.md`。
+- 打包范围：聊天 PII 打码、管理端复核台、H5 导出真实点验；规格见 `docs/第05轮规格.md`。
 - Agent：新增 `deepagent-backend/pii.py`，工具输出统一打码证件号、手机号、16–19 位卡号；6 条单测通过，实测工具输出不含完整证件号。
 - 复核台：后台新增“征信复核”菜单（id=6951）与列表/详情/复核接口；表新增 `review_status/review_note/reviewed_by/reviewed_at`。
 - H5：浏览器点击“导出 PDF”后真实下载 `credit-j_fca...pdf`，5,934 字节、`%PDF-`。
 - 验收：S86–S92 全部通过。
 
-## 第 4 轮状态（2026-12-09，已完成）
+## 第 4 轮状态（已完成）
 
-- 打包范围：P0-1 删除、P0-2 失败重试、P1-6 导出/风险解读；规格见 `docs/第4轮规格.md`。
+- 打包范围：P0-1 删除、P0-2 失败重试、P1-6 导出/风险解读；规格见 `docs/第04轮规格.md`。
 - 中台：新增 `DELETE /v1/reports/{job_id}`、`GET /v1/reports/{job_id}/export.pdf`，报告响应加 `risk`；同哈希 `failed` 任务重传时清空旧产物、重置 `queued` 并重跑。
 - 壳侧：新增 `DELETE /api/v2/credit/report/{job_id}`、`GET /api/v2/credit/export/{job_id}`；结果页加风险解读、导出、删除；失败后“重新识别”复用已选文件。
 - 风险解读口径：规则生成，不调用模型；固定带“仅供参考，不构成信贷建议”。
@@ -243,7 +234,7 @@
 - 队列 / 定时 / 长连接：本轮不启动，仅记录命令
 
 ## 怎么测
-- 第 1 轮：S1–S8 全部实测通过（2026-12-08，S5 修复后复验），结果写进 `验证记录.md`。
+- 第 1 轮：S1–S8 全部实测通过（S5 修复后复验），结果写进 `验证记录.md`。
 - 第 2 轮起：质量评测必须是可重复脚本，逐字段比对人工标注基准集。
 - 发现问题立即反馈并升级优先级，明确提醒用户修复；不静默降级、不自行压掉。
 

@@ -26,7 +26,7 @@ wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-server /etc/redis/credit.conf
 
 Redis 配置在 `/etc/redis/credit.conf`（`bind 127.0.0.1`、`protected-mode yes`）；密码在 `backend/.env` 的 `REDIS_PASSWORD`，不写入仓库。
 
-Redis 登录自启：启动文件夹 `credit-identification-redis.cmd` 调用 `tools/start-redis.ps1`（从 `.env` 读密码，已在运行则跳过）。计划任务方式需要管理员权限，当前不用。
+Redis 登录自启：计划任务 `CreditRecognitionRedis`（隐藏窗口）调用 `tools/start-redis.ps1`（从 `.env` 读密码，已在运行则跳过）。`CreditRecognitionOpsCheck` 每小时 + 登录后 2 分钟巡检，`CreditRecognitionBackup` / `CreditRecognitionLogRotate` 每日 03:00 / 03:30，全部隐藏窗口运行。
 
 数据库：MySQL 8.0.30，库 `crmeb`，表前缀 `eb_`；账号和密码在 `backend/.env`，不写入仓库。必须保持：
 
@@ -81,9 +81,34 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 接口：`/api/v2/credit/upload|job/{id}|report/{id}|quota`，壳只通过 HTTP 调中台，核心目录零改动。
 - 次数：新用户送 1 次，上传成功扣 1，失败自动退回，同文件哈希不重复扣；次数为 0 时可在 H5 购买次数包（演示支付）。
 - 删除：`DELETE /api/v2/credit/report/{job_id}`，删除本人报告；处理中不可删。
-- 导出：`GET /api/v2/credit/export/{job_id}` 返回 PDF；报告响应含 `risk` 风险解读。
+- 导出：`GET /api/v2/credit/export/{job_id}` 返回 **1 页摘要 PDF**（核心字段 + 风险解读 + 免责声明），不含明细与 OCR 原文；报告响应含 `risk` 风险解读。完整导出列为优化 #42。
 - 失败重试：同一失败文件再次上传会重置原任务并重跑，不再被哈希幂等挡住。
 - 验收：`验证记录.md` S68–S77、第 4 轮 S79 起。
+
+## 小程序端与域名
+
+```powershell
+cd crmeb-v8\frontend\uni-app
+npm run build:mp-weixin
+```
+
+- 产物：`crmeb-v8/frontend/uni-app/dist/build/mp-weixin`，用微信开发者工具导入该目录。
+- appid：`manifest.json` 的 `mp-weixin.appid` 已填 `wx981b086f407a0b19`，编译进 `project.config.json`；换项目时改这里并重新编译。
+- 本地开发：开发者工具 → 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」，即可直接请求 `http://127.0.0.1:8011`，不需要备案域名。
+- 真机预览：手机打开预览版 → 右上角菜单 → 开发调试 → 开启调试模式，同样跳过域名校验。
+- 真机选择文件：需在公众平台《用户隐私保护指引》声明“选择文件”，并通过审核；否则 `chooseMessageFile` 返回 `fail api scope is not declared`。演示构建在 `manifest.json` 里把 `__usePrivacyCheck__` 设为 `false` 绕过，**发布前必须改回 `true` 并实现自定义隐私弹窗**（欠债 #41）。
+- 真机联网前提：手机与电脑同一 Wi-Fi；把 `.env.development` 的 `UNI_APP_API_URL` 改成 `http://<电脑局域网 IP>:8011`（`localhost` 在手机上指向手机自己）；Windows 防火墙需放行 8011。
+- 生产配置（上线前必须，演示阶段不需要）：
+
+| 配置项 | 位置 | 要求 |
+|---|---|---|
+| request 合法域名 | 微信公众平台 → 开发管理 → 开发设置 → 服务器域名 | `https://api.example.com`，已备案，CA 签发证书 |
+| uploadFile 合法域名 | 同上 | 同上 |
+| downloadFile 合法域名 | 同上 | 同上 |
+| 业务域名（web-view） | 同上 | H5 页面域名，需上传校验文件 |
+| HTTPS 证书 | 服务器 | 必须 CA 签发，不能自签；端口 443，不能带端口号 |
+
+- 本地 HTTPS 演示（只用于 H5，不用于小程序）：`mkcert` 生成 `credit.local` 证书，nginx 443 反代 8011；小程序不认自签证书，过不了微信校验，因此真机仍用调试模式。
 
 ## 中台新增接口（第 4 轮）
 
@@ -112,8 +137,8 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 结果页展示 10 个板块：报告信息、个人信息、信贷汇总、信贷明细、追偿、担保、公共记录、查询、声明、术语表。
 - 信贷明细按 19 个键横向滚动展示；术语表、查询记录等按表格展示。
 - “原文按页”调用 `GET /api/v2/credit/blocks/{job_id}`，按页聚合 words，共 15 页可翻页。
-- 小程序端：`cd crmeb-v8\frontend\uni-app; npm run build:mp-weixin`，产物在 `dist\build\mp-weixin`。
-- 小程序 appid 与合法域名未配置；导入微信开发者工具前在 `src/manifest.json` 的 `mp-weixin.appid` 填入自己的 appid。
+- 小程序端：`cd crmeb-v8\frontend\uni-app; npm run build:mp-weixin`，产物在 `dist\build\mp-weixin`；开发调试用 `npm run dev:mp-weixin`，产物在 `dist\dev\mp-weixin`。
+- 小程序 appid 已配置；合法域名与隐私弹窗仍属上线前配置（见欠债 #20、#41）。
 
 ## 聊天 PII 打码（第 5 轮）
 
@@ -136,7 +161,8 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 短信：60 秒/号、10 条/日/号、30 条/日/IP、5 分钟有效、错 5 次锁 15 分钟、一次性 ticket；mock 固定 `123456`。
 - H5：`packages.vue`（次数包 + 手机号验证）、`pay.vue`（模拟收银台 + 退款演示）。
 - 接口：`GET /api/v2/credit/packages`、`POST /api/v2/credit/orders`、`POST /api/v2/credit/orders/{no}/mock-confirm`、`POST /api/v2/credit/pay/mock/notify`（免登录、验签）等。
-- 验收：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（14 项）。
+- 验收：`tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（14 项，收尾复跑 14/14 通过）。
+- H5 构建产物 4 页（`index/result/packages/pay`）在 `crmeb-v8\backend\public`，未纳入壳仓库提交；浏览器点击全流程尚未复测。
 - 真实边界：没有企业商户号，微信支付/阿里云短信只做配置校验与离线签名测试；不会声称真实扣款或真实短信到达。
 
 ## 对象存储（第 11 轮，中台）
@@ -157,8 +183,8 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
    要求输出 `leaked_values 0`、`leftover_name_lines 0`；原报告不得送百度 OCR。
 6. 基准评测（中台 8021 运行时）：
    `cd middle-platform\recognition-api; .\.venv\Scripts\python.exe evaluation\run_benchmark.py --benchmark evaluation\benchmark.json`
-   样本 3 份（1 份脱敏真实 + 2 份合成，合成项 JSON 标 `source=synthetic`），全部 PASS 才算通过。
-   脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 只留本地、不入库；首次运行前用 `tools\mask_credit_report.py` 生成并放到该路径，缺这份时该用例会报“文件不存在”。
+   3 份样本（1 份脱敏真实 + 2 份合成），全部 PASS 才算通过；页数、`mode`、字段值、明细条数任一不符即退出 1。
+   脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 按 `.gitignore` 只留本地、不入库；全新克隆只能跑 2 个合成样本，3/3 需本机保留该 PDF。
 
 ## 运维：备份、巡检、日志（第 9 轮）
 
@@ -166,7 +192,7 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 - 健康巡检：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops-check.ps1`，检查 8021 `/health`、8011 `/health.php`、H5 8080、管理端 1619、Redis `PING`、备份任务结果；日志 `middle-platform\data\ops\ops-<日期>.log`。
 - 告警：巡检失败退出码 1，并追加 `middle-platform\data\ops\alerts.log`；设置 `OPS_ALERT_WEBHOOK` 后按地址自动适配——飞书/Lark 自定义机器人 `{"msg_type":"text","content":{"text":"..."}}`，企业微信机器人 `{"msgtype":"text","text":{"content":"..."}}`，其他地址发 `{"text":"..."}`。
 - 日志轮转：中台 `middle-platform\data\logs\recognition.log` 进程内轮转（5MB × 5）；壳日志超过 7 天由 `tools\rotate-logs.ps1` 压缩到 `runtime\log\archive\yyyyMM`，归档 30 天、巡检日志 14 天。
-- 计划任务：`CreditRecognitionOpsCheck` 每 15 分钟、`CreditRecognitionLogRotate` 每日 03:30。
+- 计划任务：`CreditRecognitionOpsCheck` 每小时 + 登录后 2 分钟、`CreditRecognitionRedis` 登录时、`CreditRecognitionLogRotate` 每日 03:30；均隐藏窗口运行。
 
 ## 默认账号与数据
 
@@ -190,5 +216,6 @@ tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables
 
 - `spec.md`：规格、验收、遗漏项、收尾与欠债。
 - `WORK.md`：环境事实、启动命令、边界与质量口径。
-- `验证记录.md`：第 1 轮实测记录。
+- `验证记录.md`：逐轮实测记录。
 - `problem.md`：踩坑与预防。
+- `docs/`：按轮次编号，`第01轮`～`第11轮`；第 10 轮为质量线，第 11 轮为外部依赖适配层。

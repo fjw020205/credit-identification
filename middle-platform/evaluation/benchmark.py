@@ -2,7 +2,7 @@
 
 用法（在 recognition-api 的 .venv 里跑）：
   .\\.venv\\Scripts\\python.exe ..\\evaluation\\benchmark.py --base-url http://127.0.0.1:8021
-关键字段不一致或状态不是 ok 时退出码为 1。
+任意字段不一致或状态不是 ok 时退出码为 1。
 """
 
 import argparse
