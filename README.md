@@ -2,6 +2,18 @@
 
 当前版本 **v0.3.11**（第 12 轮已关轮）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付/退款”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权（采用官方弹窗 + 页面指引入口）、导出完整报告（含明细与页码，页脚带导出流水号与时间）。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；小程序每次改动需人工扫码预览（#21，属固有成本）。
 
+## 仓库范围
+
+本仓库（`github.com/fjw020205/credit-identification`）包含：全部文档（`WORK.md`、`spec.md`、`problem.md`、`验证记录.md`、`docs/`）、识别中台 `middle-platform/recognition-api`、问答 Agent `middle-platform/deepagent-backend`。
+
+**不在仓库内、需要单独获取的部分：**
+
+- `crmeb-v8/`：CRMEB v8 商城壳（含本项目的前端页面与后端模块）。它是独立 git 仓库，remote 指向上游 `gitee.com/ZhongBangKeJi/CRMEB`；本项目对它的改动只存在于本机工作副本（提交 `c01a25c6`，tag `v0.3.11`），没有推送上游，主仓库 `.gitignore` 因此忽略该目录。
+- `middle-platform/deep-agents-ui/`：独立 git 子项目。
+- `middle-platform/data/`、各处 `.env`、真实报告与脱敏样本：按 `.gitignore` 只留本地，不入库。
+
+所以克隆本仓库可以读到全部设计、结论与踩坑，并跑中台与测试；要复现完整链路（登录 → 次数包 → 支付 → 小程序上传识别），还需要一份 CRMEB v8 壳，并把 `backend/modules/credit_recognition/` 放进去。
+
 ## 怎么跑起来
 
 ```powershell
@@ -183,7 +195,7 @@ npm run build:mp-weixin
 ## 怎么测
 
 1. 打开 `http://127.0.0.1:8011/`、`http://127.0.0.1:1619/admin/`、`http://127.0.0.1:8080/`，均应返回 200。
-2. 管理端用 `admin` 登录；本地默认密码见 `WORK.md`，上线前必须修改。
+2. 管理端用 `admin` 登录；密码不入库，首次安装时由 `tools\install_crmeb.ps1` 的参数设定（改的就是 `crmeb-v8\backend\.env` 里的库账号），上线前必须修改。
 3. H5 首页应渲染出搜索、分类、商品列表，主要接口无 500。
 4. 逐条验收结果见 `验证记录.md`，规格见 `spec.md`。
 5. 真实报告测试必须先本地脱敏，再进链路：
@@ -209,7 +221,7 @@ npm run build:mp-weixin
 
 ## 默认账号与数据
 
-- 管理员：`admin`（本地默认密码见 `WORK.md`）；普通复核员：`reviewer`（角色「征信复核员」，仅征信复核菜单；本地测试账号，密码临时设置，上线前删除或改密）。
+- 管理员：`admin`（密码不入库，安装时设定）；普通复核员：`reviewer`（角色「征信复核员」，仅征信复核菜单；本地测试账号，密码临时设置，上线前删除或改密）。
 - 数据库：`crmeb`，144 张表，字符集 `utf8mb4`。
 - Redis：`127.0.0.1:6379`，DB 0，密码在 `backend/.env`。
 
