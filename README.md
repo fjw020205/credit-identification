@@ -6,6 +6,69 @@
 
 当前版本 **v0.3.11**（第 12 轮已关轮）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付/退款”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权（采用官方弹窗 + 页面指引入口）、导出完整报告（含明细与页码，页脚带导出流水号与时间）。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；小程序每次改动需人工扫码预览（#21，属固有成本）。
 
+## 系统架构
+
+```mermaid
+flowchart LR
+  subgraph U["用户端"]
+    MP["微信小程序<br/>uni-app 编译产物"]
+    H5["H5 页面<br/>uni-app（Vite 8080）"]
+  end
+
+  subgraph S["CRMEB v8 商城壳（PHP 8.4 / ThinkPHP 8，8011）"]
+    API["壳接口<br/>/api/v2/credit/*"]
+    MOD["自研模块<br/>modules/credit_recognition<br/>上传 · 次数 · 订单 · 复核 · 导出代理"]
+    ADM["管理端复核台<br/>Vue 3 + Vite 1619"]
+  end
+
+  subgraph D["壳侧数据"]
+    DB[("MySQL 8.0.30<br/>crmeb / eb_* 144 表<br/>6 张识别表 + 迁移版本表")]
+    RD[("Redis 6（WSL）<br/>缓存 / 频控")]
+  end
+
+  subgraph A["可替换适配层（一行 .env 切换）"]
+    PAY["PaymentProvider<br/>mock / 微信支付"]
+    SMS["SmsProvider<br/>mock / 阿里云短信"]
+    STO["StorageProvider<br/>local / MinIO"]
+  end
+
+  subgraph C["识别中台 recognition-api（FastAPI 8021）"]
+    PARSE["PDF 解析<br/>逐页文本 + 坐标"]
+    OCR["扫描页 OCR<br/>百度高精度含位置 / RapidOCR"]
+    EXT["分批结构化抽取<br/>DeepSeek，6 批"]
+    CHK["校验 · 打码 · 页码绑定"]
+    IDX["检索索引<br/>FAISS + bge-small-zh + BM25"]
+    EXP["导出结果 PDF<br/>打码 + 页脚流水号"]
+  end
+
+  subgraph G["问答 Agent"]
+    LG["deepagent-backend<br/>LangGraph 2024 / assistant credit"]
+    UI["deep-agents-ui 3000"]
+  end
+
+  STORE[("middle-platform/data<br/>SQLite · 上传 PDF · 向量索引<br/>PDF 24h / 结果 30 天")]
+
+  MP --> API
+  H5 --> API
+  ADM --> MOD
+  API --> MOD
+  MOD --> DB
+  MOD --> RD
+  MOD -->|HTTP 调中台| C
+  MOD --> PAY
+  MOD --> SMS
+  C --> STO
+  C --> STORE
+  PARSE --> OCR --> EXT --> CHK --> EXP
+  C --> IDX
+  UI --> LG
+  LG -->|检索工具| IDX
+```
+
+- 壳只通过 HTTP 调中台，核心目录零改动；中台代码不放进 `crmeb-v8/`。
+- 支付、短信、对象存储都是接口 + 两套实现，换真实渠道只改 `.env`，业务代码不动。
+- 原文只在本机/中台数据目录按页留存，导出与聊天全程打码，不含 OCR 逐行。
+
 ## 仓库范围
 
 本仓库（`github.com/fjw020205/credit-identification`）包含：全部文档（`WORK.md`、`spec.md`、`problem.md`、`验证记录.md`、`docs/`）、识别中台 `middle-platform/recognition-api`、问答 Agent `middle-platform/deepagent-backend`。
