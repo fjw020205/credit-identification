@@ -14,7 +14,13 @@ from app.ocr import (
     OCRLine,
     OCRPageResult,
     _local_lines,
+    build_review,
+    correct_low_confidence,
+    review_line,
+    review_warning,
 )
+
+from test_extract import FakeLLM, valid_response
 
 USER_A = {"X-User-Id": "user-a"}
 
@@ -54,9 +60,11 @@ class FakeDetailedProvider:
         }
 
 
-def build_client(tmp_path, provider=None) -> TestClient:
+def build_client(tmp_path, provider=None, llm_client=None) -> TestClient:
     settings = Settings(_env_file=None, data_dir=tmp_path)
-    return TestClient(create_app(settings, ocr_provider=provider))
+    return TestClient(
+        create_app(settings, ocr_provider=provider, llm_client=llm_client)
+    )
 
 
 def test_baidu_detailed_keeps_text_and_confidence(tmp_path):
@@ -166,3 +174,99 @@ def test_pipeline_stores_lines_and_blocks_endpoint_returns_them(tmp_path):
     # 对外返回的逐行文本同样打码
     assert "110101********1234" in second["text"]
     assert second["box"]["width"] == 120.0
+
+
+def test_correct_low_confidence_only_touches_numeric_tokens():
+    fixed, reason = correct_low_confidence("余额 183O0.00")
+    assert fixed == "余额 18300.00"
+    assert "183O0.00→18300.00" in reason
+
+    fixed, reason = correct_low_confidence("证件号 1101O1199O1O11234")
+    assert fixed == "证件号 11010119901011234"
+    assert reason
+
+    # 正文、机构名、纯字母串一律不动
+    assert correct_low_confidence("中国银行股份有限公司") == (None, None)
+    assert correct_low_confidence("GN OOB") == (None, None)
+    # 字母占比过高说明不是数字串，不纠错
+    assert correct_low_confidence("账户 OB1") == (None, None)
+
+
+def test_review_line_skips_confident_and_unknown_confidence():
+    assert review_line(1, 1, "余额 183O0.00", 0.96) is None
+    assert review_line(1, 1, "余额 183O0.00", None) is None
+
+    item = review_line(2, 5, "余额 183O0.00", 0.71)
+    assert item is not None
+    assert item.page == 2
+    assert item.line_no == 5
+    assert item.suggested_text == "余额 18300.00"
+    assert "71%" in item.reason
+
+    # 低置信度但没有可纠正内容：仍进复核清单，只是没有建议值
+    plain = review_line(1, 2, "中国银行", 0.6)
+    assert plain is not None
+    assert plain.suggested_text is None
+
+
+def test_review_warning_counts_lines_and_corrections():
+    items = build_review(
+        [
+            OCRLine(page=1, line_no=1, text="报告编号 123", confidence=0.96),
+            OCRLine(page=1, line_no=2, text="余额 183O0.00", confidence=0.71),
+            OCRLine(page=1, line_no=3, text="中国银行", confidence=0.62),
+        ]
+    )
+    assert [item.line_no for item in items] == [2, 3]
+    warning = review_warning(items)
+    assert "2 行 OCR 文本置信度低于 90%" in warning
+    assert "1 行已给出数字修正建议" in warning
+    assert review_warning([]) is None
+
+
+def test_blocks_endpoint_flags_low_confidence_lines(tmp_path):
+    provider = FakeDetailedProvider(
+        {
+            1: [
+                OCRLine(page=1, line_no=1, text="征信报告 报告编号 123", confidence=0.96),
+                OCRLine(page=1, line_no=2, text="余额 183O0.00", confidence=0.71),
+            ]
+        }
+    )
+    with build_client(tmp_path, provider=provider) as client:
+        job_id = client.post(
+            "/v1/jobs",
+            files={"file": ("report.pdf", blank_pdf(1), "application/pdf")},
+            headers=USER_A,
+        ).json()["job_id"]
+        blocks = client.get(f"/v1/reports/{job_id}/blocks", headers=USER_A).json()
+
+    assert blocks["review_count"] == 1
+    first, second = blocks["ocr_lines"]
+    assert first["needs_review"] is False
+    assert first["suggested_text"] is None
+    assert second["needs_review"] is True
+    assert second["suggested_text"] == "余额 18300.00"
+    assert "置信度 71%" in second["review_reason"]
+
+
+def test_low_confidence_warning_reaches_report(tmp_path):
+    provider = FakeDetailedProvider(
+        {
+            1: [
+                OCRLine(page=1, line_no=1, text="征信报告", confidence=0.97),
+                OCRLine(page=1, line_no=2, text="余额 183O0.00", confidence=0.71),
+            ]
+        }
+    )
+    with build_client(
+        tmp_path, provider=provider, llm_client=FakeLLM(valid_response())
+    ) as client:
+        job_id = client.post(
+            "/v1/jobs",
+            files={"file": ("report.pdf", blank_pdf(1), "application/pdf")},
+            headers=USER_A,
+        ).json()["job_id"]
+        report = client.get(f"/v1/reports/{job_id}", headers=USER_A).json()
+
+    assert any("1 行 OCR 文本置信度低于 90%" in warn for warn in report["warnings"])

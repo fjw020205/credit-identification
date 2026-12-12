@@ -33,7 +33,7 @@
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（120 条通过）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（129 条通过）。
   - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
   - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
@@ -117,10 +117,10 @@
 | 43 | 本地 mkcert HTTPS 演示 | P3 | 未做：`tools/nginx` 无 443 配置、无证书；只对 H5 有意义，小程序不认自签证书，仍走开发者工具调试模式 |
 | 44 | RAG 精选与 Rerank | P2 | 检索目前只当内容门禁：`rag_extract.build_context` 以 `total_chunks` 当 top_k，`extract_from_vector` 实际用 `list_pages` 全量页，**排序不影响送入模型的内容**。实施方案见下方说明，待定范围 |
 | 45 | 真实报告送百度 OCR 的授权 | P2 | 现在只跑脱敏样本；真实报告送百度需本人书面授权，未授权前坚持“原报告不出本机”（`problem.md` P31） |
-| 46 | OCR 低置信度行纠错 | P3 | 只读了 `probability.average` 做展示与标红，未做低置信度行二次识别或人工复核提示 |
+| 46 | OCR 低置信度行纠错 | P3 | **已关闭（v0.3.13）**：低置信度行（<90%）进人工复核清单，数字串里的易混字母（O→0、l/I→1、S→5、B→8 等）给出建议修正值；`GET /v1/reports/{id}/blocks` 返回 `needs_review`/`suggested_text`/`review_reason`/`review_count`，结果页逐行显示“待复核/建议值”，一份报告汇总一条识别提示。**不做**二次 OCR 识别（会额外消耗百度配额，`#45` 未授权前不动） |
 | 47 | 运维告警接真实渠道 | P3 | `ops-check.ps1` 支持 `OPS_ALERT_WEBHOOK` 但从未配置验证；当前告警只落 `middle-platform/data/ops/alerts.log` |
 
-> 上表 #44–#48 是 v0.3.11 收尾自查（S166–S170）补记的：之前只写在某一轮的正文里，没进表，等于没登记。**其中 #48 已关闭**（v0.3.12，反向验证 5 组，见 `验证记录.md` S171；顺带修掉验收脚本的 IP 日限污染，`problem.md` P85）。
+> 上表 #44–#48 是 v0.3.11 收尾自查（S166–S170）补记的：之前只写在某一轮的正文里，没进表，等于没登记。**其中 #48 已关闭**（v0.3.12，反向验证 5 组，见 `验证记录.md` S171；顺带修掉验收脚本的 IP 日限污染，`problem.md` P85）；**#46 已关闭**（v0.3.13，低置信度行复核 + 数字串规则纠错，见 `验证记录.md` S172–S179）。
 
 **#44 RAG 实施步骤（待定范围，按依赖排序）**
 
@@ -160,6 +160,14 @@
 - **隐私授权定案**（`problem.md` P84）：真机确认未授权账号进登录页时由**微信官方弹窗**接管；自绘弹窗因监听注册在上传页 `onLoad`、登录页先触发授权而永远轮不到，已删除（-90 行）并改为页面内「查看《用户隐私保护指引》」入口。产物核对：wxml 无 `agreePrivacyAuthorization`、js 无 `onNeedPrivacyAuthorization`、含 `openPrivacyContract`。
 - 真机验证：微信官方隐私弹窗接管授权（S162）、上传页「查看《用户隐私保护指引》」可打开微信官方指引页（S164）、主链路“上传 → 识别 → 导出”复跑通过（S165：2 页 PDF，明细带页码、证件号打码、页脚含导出流水）。
 - 仍未验证：无 code-level 遗留。
+
+### 第 12 轮收尾补丁（v0.3.13，截断告警与低置信度复核）
+
+- **截断/漏页不再静默**：抽取时每页是否进了模型上下文现在都有账——`report_meta.pages_truncated`（被截断的页）、`report_meta.missing_pages`（整页没进任何一批提示词），并生成两条用户可读的识别提示（“第 N 页文本超长被截断…”“第 N 页未进入抽取上下文…”）。`GET /v1/reports/{id}` 顶层同时返回 `pages_truncated` / `missing_pages`，结果页“识别提示”与导出 PDF 的“识别提示”节共用同一份 warnings。
+- **顺手补掉一类真丢页（`problem.md` P86）**：分批抽取时术语/说明页以前只用 `pages[-2:]` 兜底，夹在中间的说明页永远送不进模型。现在先按板块 `术语与说明` 送抽取，没有该标题才退回最后两页兜底。
+- **#46 关闭（低置信度行复核）**：`LOW_CONFIDENCE_THRESHOLD=0.9`（与结果页标红阈值一致）。低置信度行进复核清单；其中“数字串里混入易混字母”的行给出建议修正值（O→0、l/I→1、S→5、B→8、Z→2、G→6、q→9；字母占比 >40% 或整串无数字则不猜），正文/机构名一律不动，**建议值不覆盖原文**。`/v1/reports/{id}/blocks` 新增 `needs_review`、`suggested_text`（同样打码）、`review_reason`、`review_count`；结果页 OCR 逐行显示“待复核：建议改为「…」（置信度 71% …）”，卡片标题带“N 行待复核”。
+- 测试：recognition-api **129 passed**（新增 9 条）；反向验证 5 条用例全红（S179a/S179b）。
+- 未验证：结果页新提示的视觉展示（本机 8021/8011 当时都连不上，无真实任务可开；模板用 `@vue/compiler-sfc` 编译 0 错误、`dev:mp-weixin` 差量编译 `DONE`），列为待联调确认。
 
 
 ## 第 11 轮状态（外部依赖适配层）

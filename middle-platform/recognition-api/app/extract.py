@@ -54,6 +54,7 @@ _BATCH_CALL_CHARS = 9000
 _HEADER_SECTIONS = {"报告头", "个人基本信息", "信息概要"}
 _DETAIL_SECTIONS = {"信贷交易信息明细"}
 _OTHER_SECTIONS = {"公共信息明细", "查询记录", "声明与异议"}
+_GLOSSARY_SECTIONS = {"术语与说明"}
 _CONTEXT_PAGE_RE = re.compile(r"【第\s*(\d+)\s*页】")
 # “本人声明”“异议标注”常作为账户表格里的单元格出现，靠板块标题会漏；单独按关键词抓片段
 _DECLARATION_KEYWORDS = ("本人声明", "异议标注")
@@ -102,12 +103,21 @@ DETAIL_RULE = (
 )
 
 
+class _PromptStats:
+    """记录提示词构建覆盖了哪些页、哪些页被截断，用于截断告警。"""
+
+    def __init__(self) -> None:
+        self.covered: set[int] = set()
+        self.truncated: set[int] = set()
+
+
 def _user_prompt(
     blocks: list[SectionBlock],
     page_count: int,
     part: int = 1,
     total: int = 1,
     keys: tuple[str, ...] | None = None,
+    stats: _PromptStats | None = None,
 ) -> str:
     header = (
         "请从下面按板块整理的二代征信报告文本中提取字段。\n"
@@ -159,10 +169,44 @@ def _user_prompt(
             remaining = _MAX_PROMPT_CHARS - used
             if remaining > 100:
                 parts.append(chunk[:remaining] + "\n（文本过长已截断）")
+                if stats is not None:
+                    stats.covered.add(block.page)
+            if stats is not None:
+                stats.truncated.add(block.page)
             break
         parts.append(chunk)
         used += len(chunk)
+        if stats is not None:
+            stats.covered.add(block.page)
     return "".join(parts)
+
+
+def _page_label(pages: list[int]) -> str:
+    return "、".join(str(page) for page in pages)
+
+
+def _apply_coverage(
+    report: dict, page_numbers: set[int], stats: _PromptStats
+) -> list[str]:
+    """把覆盖情况写进 report_meta，并返回给用户看的截断/漏页告警。
+
+    截断是静默失败的高发点：不显式告诉用户，只会得到一份"少了几页"的结果。
+    """
+    truncated = sorted(stats.truncated)
+    missing = sorted(page_numbers - stats.covered)
+    meta = report.setdefault("report_meta", {})
+    meta["pages_truncated"] = truncated
+    meta["missing_pages"] = missing
+    notices: list[str] = []
+    if truncated:
+        notices.append(
+            f"第 {_page_label(truncated)} 页文本超长被截断，这些页的明细可能缺失，请人工复核"
+        )
+    if missing:
+        notices.append(
+            f"第 {_page_label(missing)} 页未进入抽取上下文，结果不含这些页内容"
+        )
+    return notices
 
 
 def _normalize_report(data: dict) -> dict:
@@ -539,11 +583,15 @@ def extract_report(
     blocks = split_sections(pages)
     total_chars = sum(len(block.text) for block in blocks)
     system_prompt = _system_prompt()
+    stats = _PromptStats()
     if total_chars <= _MAX_CALL_CHARS or len(blocks) <= 1:
         report, fields, warnings = _finalize(
-            client, system_prompt, _user_prompt(blocks, len(pages)), len(pages)
+            client,
+            system_prompt,
+            _user_prompt(blocks, len(pages), stats=stats),
+            len(pages),
         )
-        return report, fields, warnings, blocks
+        return _finish(report, fields, warnings, blocks, pages, stats)
 
     groups = (
         (("report_meta", "personal_info", "credit_summary"), _HEADER_SECTIONS),
@@ -559,26 +607,50 @@ def extract_report(
     declaration_blocks = _declaration_blocks(pages)
     if declaration_blocks:
         plans.append((("declarations",), declaration_blocks))
-    tail_blocks = [
-        SectionBlock(section="原文", page=page.page, text=page.text)
-        for page in pages[-2:]
+    # “说明/术语”页按板块送抽取；没有这个标题的老版式再退回最后两页兜底，
+    # 否则夹在中间的说明页永远进不了抽取上下文，等于静默丢页。
+    glossary_blocks = [
+        block for block in blocks if block.section in _GLOSSARY_SECTIONS
     ]
-    if tail_blocks:
-        plans.append((("glossary",), tail_blocks))
+    if glossary_blocks:
+        for chunk in _chunk_section_blocks(glossary_blocks):
+            plans.append((("glossary",), chunk))
+    else:
+        tail_blocks = [
+            SectionBlock(section="原文", page=page.page, text=page.text)
+            for page in pages[-2:]
+        ]
+        if tail_blocks:
+            plans.append((("glossary",), tail_blocks))
     if not plans:
         report, fields, warnings = _finalize(
-            client, system_prompt, _user_prompt(blocks, len(pages)), len(pages)
+            client,
+            system_prompt,
+            _user_prompt(blocks, len(pages), stats=stats),
+            len(pages),
         )
-        return report, fields, warnings, blocks
+        return _finish(report, fields, warnings, blocks, pages, stats)
 
     prompts = [
-        _user_prompt(chunk, len(pages), index, len(plans), keys=keys)
+        _user_prompt(chunk, len(pages), index, len(plans), keys=keys, stats=stats)
         for index, (keys, chunk) in enumerate(plans, start=1)
     ]
     report, fields, warnings = _finalize_batches(
         client, system_prompt, prompts, len(pages)
     )
-    return report, fields, warnings, blocks
+    return _finish(report, fields, warnings, blocks, pages, stats)
+
+
+def _finish(
+    report: dict,
+    fields: dict[str, dict],
+    warnings: list[str],
+    blocks: list[SectionBlock],
+    pages: list[StoredPage],
+    stats: _PromptStats,
+) -> tuple[dict, dict[str, dict], list[str], list[SectionBlock]]:
+    notices = _apply_coverage(report, {page.page for page in pages}, stats)
+    return report, fields, notices + warnings, blocks
 
 
 def _context_user_prompt(

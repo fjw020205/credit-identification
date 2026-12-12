@@ -67,6 +67,25 @@ def _text_value(value: Any) -> str | None:
     return value if isinstance(value, str) else str(value)
 
 
+def append_warnings(conn: sqlite3.Connection, job_id: str, extra: list[str]) -> None:
+    """给已保存的结果补充识别提示（OCR 低置信度存完页之后才知道条数）。"""
+    if not extra:
+        return
+    row = get_report(conn, job_id)
+    if row is None:
+        return
+    summary = json.loads(row["summary"] or "{}")
+    warnings = list(summary.get("warnings") or [])
+    for item in extra:
+        if item not in warnings:
+            warnings.append(item)
+    summary["warnings"] = warnings
+    conn.execute(
+        "UPDATE reports SET summary = ? WHERE job_id = ?",
+        (json.dumps(summary, ensure_ascii=False), job_id),
+    )
+
+
 def get_report(conn: sqlite3.Connection, job_id: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT job_id, schema_version, summary, created_at FROM reports WHERE job_id = ?",

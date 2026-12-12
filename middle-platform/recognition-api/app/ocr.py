@@ -11,10 +11,11 @@
 
 import base64
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Iterable, Protocol
 
 import httpx
 import pymupdf
@@ -61,6 +62,125 @@ class OCRProvider(Protocol):
     name: str
 
     def ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]: ...
+
+
+# 低于该置信度的行进入人工复核清单，与结果页标红阈值保持一致
+LOW_CONFIDENCE_THRESHOLD = 0.9
+# 数字串里常见的 OCR 混淆字符；只在这些字符出现在数字串里时才改写
+_DIGIT_CONFUSIONS = {
+    "O": "0",
+    "o": "0",
+    "D": "0",
+    "l": "1",
+    "I": "1",
+    "|": "1",
+    "Z": "2",
+    "z": "2",
+    "S": "5",
+    "s": "5",
+    "G": "6",
+    "b": "6",
+    "B": "8",
+    "q": "9",
+}
+# 候选 token：字母数字开头，允许数字里常见的分隔符
+_TOKEN_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/%-]*")
+# 一个 token 里允许被改写的字符占比上限，超过说明它不是数字串
+_MAX_CONFUSION_RATIO = 0.4
+
+
+@dataclass(frozen=True)
+class ReviewLine:
+    """一条待人工复核的 OCR 行：低置信度 + 可选的规则纠错建议。"""
+
+    page: int
+    line_no: int
+    text: str
+    confidence: float | None
+    suggested_text: str | None
+    reason: str
+
+
+def _fix_token(token: str) -> str | None:
+    """把"数字串里混入易混字母"的 token 纠正成数字，其余情况一律不动。"""
+    letters = [char for char in token if char in _DIGIT_CONFUSIONS]
+    if not letters:
+        return None
+    if not any(char.isdigit() for char in token):
+        return None
+    if len(letters) / len(token) > _MAX_CONFUSION_RATIO:
+        return None
+    fixed = "".join(_DIGIT_CONFUSIONS.get(char, char) for char in token)
+    return fixed if fixed != token else None
+
+
+def correct_low_confidence(text: str) -> tuple[str | None, str | None]:
+    """对低置信度行按数字上下文纠正易混字符；没有可纠正内容返回 (None, None)。
+
+    只改"本来就该是数字"的 token，正文、机构名、日期格式一律不碰，
+    所以纠错结果作为建议值展示，不直接覆盖原文。
+    """
+    pieces: list[str] = []
+    cursor = 0
+    replaced: list[str] = []
+    for match in _TOKEN_RE.finditer(text):
+        fixed = _fix_token(match.group(0))
+        if fixed is None:
+            continue
+        pieces.append(text[cursor : match.start()])
+        pieces.append(fixed)
+        cursor = match.end()
+        replaced.append(f"{match.group(0)}→{fixed}")
+    if not replaced:
+        return None, None
+    pieces.append(text[cursor:])
+    reason = "数字串含易混字符（" + "、".join(replaced[:3]) + "），已给出数字修正"
+    return "".join(pieces), reason
+
+
+def review_line(
+    page: int, line_no: int, text: str, confidence: float | None
+) -> ReviewLine | None:
+    """判断某行是否需要人工复核；置信度缺失或达标时返回 None。"""
+    if confidence is None or confidence >= LOW_CONFIDENCE_THRESHOLD:
+        return None
+    suggested, correction = correct_low_confidence(text)
+    reason = (
+        f"OCR 置信度 {round(confidence * 100)}% "
+        f"低于 {int(LOW_CONFIDENCE_THRESHOLD * 100)}%"
+    )
+    if correction:
+        reason = f"{reason}；{correction}"
+    return ReviewLine(
+        page=page,
+        line_no=line_no,
+        text=text,
+        confidence=confidence,
+        suggested_text=suggested,
+        reason=reason,
+    )
+
+
+def build_review(lines: Iterable) -> list[ReviewLine]:
+    """从 OCR 逐行明细里筛出待复核行；OCRLine 与 StoredOCRLine 都能传。"""
+    result: list[ReviewLine] = []
+    for line in lines:
+        item = review_line(line.page, line.line_no, line.text, line.confidence)
+        if item is not None:
+            result.append(item)
+    return result
+
+
+def review_warning(items: list[ReviewLine]) -> str | None:
+    """待复核行汇总成一条识别提示；没有低置信度行时不产生告警。"""
+    if not items:
+        return None
+    corrected = sum(1 for item in items if item.suggested_text)
+    detail = f"，其中 {corrected} 行已给出数字修正建议" if corrected else ""
+    return (
+        f"{len(items)} 行 OCR 文本置信度低于 "
+        f"{int(LOW_CONFIDENCE_THRESHOLD * 100)}%，已列入人工复核{detail}"
+    )
 
 
 def _as_float(value) -> float | None:

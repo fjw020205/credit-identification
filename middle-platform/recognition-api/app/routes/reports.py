@@ -9,6 +9,7 @@ from ..deps import require_user
 from ..errors import ApiError
 from ..logging_setup import mask_text
 from ..pages import list_ocr_lines, list_pages
+from ..ocr import review_line
 
 from ..risk import build_risk, export_pdf
 
@@ -38,6 +39,7 @@ def get_report(
             key = item.pop("field_key")
             fields[key] = item
         summary = json.loads(row["summary"] or "{}")
+        meta = (summary.get("report") or {}).get("report_meta") or {}
         jobs.add_audit(
             conn,
             job_id=job_id,
@@ -52,6 +54,9 @@ def get_report(
             "fields": fields,
             "sections": summary.get("sections", []),
             "warnings": summary.get("warnings", []),
+            # 截断/漏页单独透出，前端不必去 report_meta 里翻
+            "pages_truncated": meta.get("pages_truncated") or [],
+            "missing_pages": meta.get("missing_pages") or [],
             "report": summary.get("report"),
             "mode": summary.get("mode"),
             "risk": build_risk(fields),
@@ -73,27 +78,41 @@ def get_report_blocks(
             for line in row["text"].splitlines()
             if line.strip()
         ]
-        ocr_lines = [
-            {
-                "page": row["page"],
-                "line": row["line_no"],
-                "text": mask_text(row["text"]),
-                "confidence": row["confidence"],
-                "box": {
-                    "left": row["left"],
-                    "top": row["top"],
-                    "width": row["width"],
-                    "height": row["height"],
-                },
-            }
-            for row in list_ocr_lines(conn, job_id)
-        ]
+        ocr_lines = []
+        review_count = 0
+        for row in list_ocr_lines(conn, job_id):
+            review = review_line(
+                row["page"], row["line_no"], row["text"], row["confidence"]
+            )
+            if review is not None:
+                review_count += 1
+            ocr_lines.append(
+                {
+                    "page": row["page"],
+                    "line": row["line_no"],
+                    "text": mask_text(row["text"]),
+                    "confidence": row["confidence"],
+                    "box": {
+                        "left": row["left"],
+                        "top": row["top"],
+                        "width": row["width"],
+                        "height": row["height"],
+                    },
+                    # 低置信度行给出复核标记与建议值；建议值同样打码后再外发
+                    "needs_review": review is not None,
+                    "suggested_text": mask_text(review.suggested_text)
+                    if review and review.suggested_text
+                    else None,
+                    "review_reason": review.reason if review else None,
+                }
+            )
         return {
             "job_id": job_id,
             "count": len(blocks),
             "blocks": blocks,
             "ocr_line_count": len(ocr_lines),
             "ocr_lines": ocr_lines,
+            "review_count": review_count,
         }
 
 

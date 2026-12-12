@@ -13,10 +13,16 @@ from .errors import ApiError
 from .extract import extract_and_store
 from .indexing import index_job
 from .llm import DeepSeekClient, LLMClient
-from .ocr import OCRProvider, get_provider, ocr_detailed
+from .ocr import (
+    OCRProvider,
+    build_review,
+    get_provider,
+    ocr_detailed,
+    review_warning,
+)
 from .pages import StoredOCRLine, StoredPage, replace_ocr_lines, replace_pages
 from .pdf import extract_pages, needs_ocr
-from .reports import save_report, save_usage
+from .reports import append_warnings, save_report, save_usage
 from .retention import cleanup_expired
 from .samples import maybe_save_sample
 from .storage import StorageProvider, build_storage
@@ -56,6 +62,7 @@ def process_job(
             )
             ocr_texts: dict[int, str] = {}
             ocr_lines: list[StoredOCRLine] = []
+            review_notice: list[str] = []
             if low_pages:
                 ocr = provider or get_provider(cfg)
                 ocr_pages = ocr_detailed(ocr, pdf_path, low_pages)
@@ -76,6 +83,10 @@ def process_job(
                     for page in ocr_pages.values()
                     for line in page.lines
                 ]
+                # 低置信度行不能只标红：要汇总成一条识别提示，让人知道哪些行需要复核
+                notice = review_warning(build_review(ocr_lines))
+                if notice:
+                    review_notice.append(notice)
                 _ensure_within_deadline(started, sla_seconds)
                 jobs.set_progress(conn, job_id, 50)
                 conn.commit()
@@ -152,6 +163,8 @@ def process_job(
             else:
                 logger.info("任务 %s 未配置模型密钥，只做解析，不做字段抽取", job_id)
 
+            # 低置信度行提示补进已保存的识别提示，结果页与导出 PDF 都能看到
+            append_warnings(conn, job_id, review_notice)
             jobs.set_progress(conn, job_id, 90)
             jobs.transition(conn, job_id, "succeeded", progress=100)
             conn.commit()

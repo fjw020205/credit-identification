@@ -2,7 +2,7 @@
 
 > **做什么**：上传二代征信报告 PDF，自动抽出姓名、证件、账户、逾期、查询记录，标出每条内容的页码与可信度，导出前统一打码。
 > **怎么做的**：CRMEB 商城壳负责用户、次数包、订单与支付；独立识别中台负责 PDF 解析、结构化抽取与问答；支付、短信、对象存储都做成可替换的适配层，换真实渠道只改配置。
-> **完成度**：12 轮迭代；中台 120 条测试、问答 Agent 8 条测试全绿；H5 与微信小程序真机跑通“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/支付/退款”；唯一外部依赖是备案域名与合法域名。
+> **完成度**：12 轮迭代；中台 129 条测试、问答 Agent 8 条测试全绿；H5 与微信小程序真机跑通“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/支付/退款”；唯一外部依赖是备案域名与合法域名。
 
 当前版本 **v0.3.11**（第 12 轮已关轮）：CRMEB v8 商城壳 + Deep Agents 中台 + recognition-api 识别服务已串通，H5 与小程序真机都能完成“上传 → 识别 → 结果页 → 导出完整 PDF → 次数包/模拟支付/退款”。本轮补齐 T2 合规（迁移版本化、权限矩阵可复跑）、微信隐私授权（采用官方弹窗 + 页面指引入口）、导出完整报告（含明细与页码，页脚带导出流水号与时间）。卡上线的欠债只剩一条：备案 HTTPS 域名与合法域名（#20）；小程序每次改动需人工扫码预览（#21，属固有成本）。
 
@@ -236,6 +236,7 @@ npm run build:mp-weixin
 - 问答 Agent 只加载 `prompts/agent_chat_system_prompt.md`（721 字符）；抽取长提示词仅供 recognition-api，单轮输入从 7568 降到 1236 tokens。
 - Deep Agents 内置文件/子 Agent 工具已用 `HarnessProfile` 排除，6 个业务工具全部保留；改提示词后要重启 2024。
 - 扫描页逐行文本与置信度写入 `ocr_lines` 表；`GET /v1/reports/{job_id}/blocks` 返回 `ocr_line_count` 与 `ocr_lines`（页码/行号/文本/置信度/坐标，文本已打码）。
+- 低置信度行（<90%）带 `needs_review`、`suggested_text`、`review_reason`，`review_count` 为待复核行数；`suggested_text` 只对“数字串里混入易混字母”的行给建议值，不覆盖原文（v0.3.13）。
 
 ## 外部依赖适配层与模拟支付（第 11 轮）
 
@@ -272,7 +273,7 @@ npm run build:mp-weixin
    `cd middle-platform\recognition-api; .\.venv\Scripts\python.exe evaluation\run_benchmark.py --benchmark evaluation\benchmark.json`
    3 份样本（1 份脱敏真实 + 2 份合成），全部 PASS 才算通过；页数、`mode`、字段值、明细条数任一不符即退出 1。
    脱敏真实样本 `evaluation\fixtures\masked-real.pdf` 按 `.gitignore` 只留本地、不入库；全新克隆只能跑 2 个合成样本，3/3 需本机保留该 PDF。
-7. 中台单测：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m pytest -q`（120 条；导出与打码用例在 `tests/test_export_pdf.py`、`tests/test_masking.py`）。
+7. 中台单测：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m pytest -q`（129 条；导出与打码用例在 `tests/test_export_pdf.py`、`tests/test_masking.py`，低置信度复核用例在 `tests/test_ocr_lines.py`）。
 8. 壳侧验收脚本：
    - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_billing.php`（支付/短信 14 项）
    - `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\verify_admin_permission.php`（无权限管理员 5 项，脚本自建临时账号并清理）

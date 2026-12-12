@@ -324,6 +324,58 @@ def test_extract_from_context_batches(monkeypatch):
     assert set(fields) == set(EVIDENCE)
 
 
+def test_user_prompt_records_truncated_pages(monkeypatch):
+    header_len = len(extract_mod._user_prompt([], 3))
+    monkeypatch.setattr(extract_mod, "_MAX_PROMPT_CHARS", header_len + 1000)
+    blocks = [
+        SectionBlock("信贷交易信息明细", page, "数据" * 400) for page in (1, 2, 3)
+    ]
+    stats = extract_mod._PromptStats()
+    prompt = extract_mod._user_prompt(blocks, 3, stats=stats)
+    # 第 2 页被部分截断、第 3 页整页没进提示词
+    assert stats.covered == {1, 2}
+    assert stats.truncated == {2}
+    assert prompt.endswith("（文本过长已截断）")
+
+
+def test_extract_report_reports_truncation_and_skipped_pages(monkeypatch):
+    header_len = len(extract_mod._user_prompt([], 3))
+    monkeypatch.setattr(extract_mod, "_MAX_PROMPT_CHARS", header_len + 100)
+    llm = BatchLLM()
+    report, _fields, warnings, _blocks = extract_report(llm, _pages())
+
+    truncated = report["report_meta"]["pages_truncated"]
+    missing = report["report_meta"]["missing_pages"]
+    assert truncated
+    assert missing
+    assert any("页文本超长被截断" in warn for warn in warnings)
+    assert any("未进入抽取上下文" in warn for warn in warnings)
+
+
+def test_normal_report_has_no_truncation_warning():
+    llm = BatchLLM()
+    report, _fields, warnings, _blocks = extract_report(llm, _pages())
+    assert report["report_meta"]["pages_truncated"] == []
+    assert report["report_meta"]["missing_pages"] == []
+    assert not any("被截断" in warn for warn in warnings)
+
+
+def test_glossary_page_in_the_middle_is_still_extracted(monkeypatch):
+    """说明/术语页夹在中间时不能丢：以前只取最后两页兜底，中间页等于没送抽取。"""
+    pages = [
+        StoredPage(page=1, text="报告头\n征信报告\n" + "数据" * 2000, source="text", bbox=None),
+        StoredPage(page=2, text="三说明\n还款状态 N 表示正常", source="text", bbox=None),
+        StoredPage(page=3, text="信贷交易信息明细\n" + "数据" * 2000, source="text", bbox=None),
+        StoredPage(page=4, text="查询记录\n" + "数据" * 2000, source="text", bbox=None),
+    ]
+    monkeypatch.setattr(extract_mod, "_BATCH_CALL_CHARS", 3000)
+    llm = BatchLLM()
+    report, _fields, _warnings, _blocks = extract_report(llm, pages)
+
+    assert any("【第 2 页 / 术语与说明】" in call for call in llm.calls)
+    assert report["report_meta"]["missing_pages"] == []
+
+
 def test_usage_totals_accumulate():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
