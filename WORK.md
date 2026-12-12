@@ -115,6 +115,22 @@
 | 39 | 基准接入 CI | P3 | 仓库目前没有 CI（无 `.github/workflows`），基准靠本地 `run_benchmark.py` 手动跑 3/3；`masked-real.pdf` 按 `.gitignore` 只留本地 |
 | 40 | 上线检查清单（汇总，与 #20 重叠） | P2 | 备案 HTTPS 域名 + request/uploadFile/downloadFile 合法域名（#20）；~~隐私指引审核通过、上传页接入弹窗~~ 第 12 轮已完成；导出与留存口径已在第 12 轮复核。执行时以欠债 #20 为准 |
 | 43 | 本地 mkcert HTTPS 演示 | P3 | 未做：`tools/nginx` 无 443 配置、无证书；只对 H5 有意义，小程序不认自签证书，仍走开发者工具调试模式 |
+| 44 | RAG 精选与 Rerank | P2 | 检索目前只当内容门禁：`rag_extract.build_context` 以 `total_chunks` 当 top_k，`extract_from_vector` 实际用 `list_pages` 全量页，**排序不影响送入模型的内容**。实施方案见下方说明，待定范围 |
+| 45 | 真实报告送百度 OCR 的授权 | P2 | 现在只跑脱敏样本；真实报告送百度需本人书面授权，未授权前坚持“原报告不出本机”（`problem.md` P31） |
+| 46 | OCR 低置信度行纠错 | P3 | 只读了 `probability.average` 做展示与标红，未做低置信度行二次识别或人工复核提示 |
+| 47 | 运维告警接真实渠道 | P3 | `ops-check.ps1` 支持 `OPS_ALERT_WEBHOOK` 但从未配置验证；当前告警只落 `middle-platform/data/ops/alerts.log` |
+| 48 | 支付/短信拦截类反向验证 | P3 | `verify_billing.php` 已有“坏签名 401 / 超时间窗 / 重放 / 幂等”正向用例，但没做“把验签删掉看用例是否变红”的反向验证 |
+
+> 上表 #44–#48 是 v0.3.11 收尾自查（S166–S170）补记的：之前只写在某一轮的正文里，没进表，等于没登记。
+
+**#44 RAG 实施步骤（待定范围，按依赖排序）**
+
+1. **S1 检索评测集**：20–30 条真实问法 + 预期页码，新增 `scripts/eval_retrieval.py`，输出 Recall@5 / MRR / 命中页数。没有它，任何“优化”都无法判断变好还是变坏。
+2. **S2 让检索真正参与筛选**：`build_context` 的 top_k 从 `total_chunks` 改为按板块查询分召 top-N（N≈8），信贷明细/查询记录这类表格板块保留整页兜底；抽取改用召回页集合；留开关 `RAG_CONTEXT_MODE=gate|select` 可一键回退。
+3. **S3 Rerank**：本地 `bge-reranker-base` 对召回 top-30 重排；模型缺失时降级为 RRF 融合（BM25 + 向量排名倒数融合），不引入硬依赖。
+4. **S4 分块与清洗**：页眉页脚剔除（多页重复短行）、按空行/表格行/板块标题边界切块；嵌入模型是否从 `bge-small-zh-v1.5` 换 `bge-m3`（2GB+、CPU 慢 3–5 倍，需重建全部索引）由你定，默认不换。
+
+推荐顺序 S1 → S2 →（看数据）S3；S4 只先做“页眉页脚剔除”。
 
 ## 第 12 轮状态（T2 合规、隐私授权与完整导出）— 已关轮
 

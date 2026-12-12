@@ -286,6 +286,26 @@ npm run build:mp-weixin
 - 日志轮转：中台 `middle-platform\data\logs\recognition.log` 进程内轮转（5MB × 5）；壳日志超过 7 天由 `tools\rotate-logs.ps1` 压缩到 `runtime\log\archive\yyyyMM`，归档 30 天、巡检日志 14 天。
 - 计划任务：`CreditRecognitionOpsCheck` 每小时 + 登录后 2 分钟、`CreditRecognitionRedis` 登录时、`CreditRecognitionLogRotate` 每日 03:30；均隐藏窗口运行。
 
+## 回滚与界面可测点
+
+**回滚：按改动类型选一条，不要混着做**
+
+| 改了什么 | 怎么退 | 会丢什么 |
+|---|---|---|
+| 数据库表结构 | `tools\php.cmd crmeb-v8\backend\modules\credit_recognition\scripts\install_tables.php --rollback=NNN`（先不带 `--yes` 干跑看语句） | 该版本新增的列/表，以及已写入的业务数据 |
+| 中台代码 | `git checkout <上一个 tag>` → 重启 8021（tag 列表 `git tag -l`，当前 `v0.3.11`） | 该 tag 之后的中台功能 |
+| 壳侧模块 | 回退 `crmeb-v8` 本地提交（当前 `c01a25c6`，tag `v0.3.11`）→ `tools\stop-backend.bat` 再 `start-backend.bat` | 该提交之后的前端/接口改动 |
+| 小程序或 H5 产物 | 重新编译（`npm run dev:mp-weixin` / `npm run dev:h5`），产物目录会被清空重建 | 无，产物可再生 |
+| 数据本身 | `tools\backup-recognition.ps1` 的备份在 `middle-platform\data\backups`（保留 7 份），恢复演练用 `scripts\backup_db.py --restore-check-only` | 备份时间点之后的数据 |
+
+顺序固定：停服务 → 回代码 → 跑迁移回滚 → 起服务 → 复跑 `验证记录.md` 里对应该版本的用例。**不要先跑迁移回滚再回代码**，老代码遇到新表会直接 500。
+
+**界面可测点（改过界面就过一遍）**
+
+- H5 375 / 414 宽度：结果页 10 个板块不破版；横向滚动只出现在信贷明细表格内部，页面本身不出现整页横向滚动。
+- 小程序：结果页“原文按页”与“OCR 逐行”展开后不遮挡底部按钮，折叠状态能正常收回。
+- 深色模式：CRMEB 模板不提供，本项目不支持也不宣称支持；验收时不测这一项。
+
 ## 默认账号与数据
 
 - 管理员：`admin`（密码不入库，安装时设定）；普通复核员：`reviewer`（角色「征信复核员」，仅征信复核菜单；本地测试账号，密码临时设置，上线前删除或改密）。
