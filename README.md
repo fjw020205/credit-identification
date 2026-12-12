@@ -84,7 +84,11 @@ flowchart LR
 ## 怎么跑起来
 
 ```powershell
-# 后端（nginx 8011 + 4 个 php-cgi 9000–9003，同时拉起识别服务 8021）
+# 一键拉起全部本地服务（幂等，结尾打印健康表；覆盖 Redis/壳后端/中台/LangGraph/问答UI/H5/管理端）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-all.ps1
+# 停止全部：powershell -NoProfile -ExecutionPolicy Bypass -File tools\stop-all.ps1
+
+# 也可以只起壳后端（nginx 8011 + 4 个 php-cgi 9000–9003，同时拉起识别服务 8021）
 tools\start-backend.bat
 # 停止：tools\stop-backend.bat
 # 窗口不能关，关掉即 8011 全部 502；要无窗口常驻用 tools\run-services-hidden.ps1

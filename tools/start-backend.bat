@@ -6,6 +6,8 @@ setlocal
 set "DIR=%~dp0"
 set "PHP=%DIR%php84\php-cgi.exe"
 set "INI=%DIR%php84\php.ini"
+set "EXT=%DIR%php84\ext"
+set "PHPWD=%DIR%php84"
 set "NGX=%DIR%nginx\nginx.exe"
 set "NGP=%DIR%nginx"
 
@@ -17,10 +19,12 @@ if not exist "%PHP%" (
     exit /b 1
 )
 
-start "php-cgi-9000" /min "%PHP%" -b 127.0.0.1:9000 -c "%INI%"
-start "php-cgi-9001" /min "%PHP%" -b 127.0.0.1:9001 -c "%INI%"
-start "php-cgi-9002" /min "%PHP%" -b 127.0.0.1:9002 -c "%INI%"
-start "php-cgi-9003" /min "%PHP%" -b 127.0.0.1:9003 -c "%INI%"
+rem php.ini 的 extension_dir 是相对路径 "ext"：/D 到 php84 并显式给绝对路径，不依赖调用者 cwd。
+rem 注意：在受限工具会话里用 Start-Process 起 php-cgi 会连不上本机 MySQL/Redis（problem.md P87）。
+start "php-cgi-9000" /min /D "%PHPWD%" "%PHP%" -b 127.0.0.1:9000 -c "%INI%" -d "extension_dir=%EXT%"
+start "php-cgi-9001" /min /D "%PHPWD%" "%PHP%" -b 127.0.0.1:9001 -c "%INI%" -d "extension_dir=%EXT%"
+start "php-cgi-9002" /min /D "%PHPWD%" "%PHP%" -b 127.0.0.1:9002 -c "%INI%" -d "extension_dir=%EXT%"
+start "php-cgi-9003" /min /D "%PHPWD%" "%PHP%" -b 127.0.0.1:9003 -c "%INI%" -d "extension_dir=%EXT%"
 start "nginx-8011" /min "%NGX%" -p "%NGP%"
 
 rem recognition-api (8021): upload / extraction service

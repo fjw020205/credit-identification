@@ -285,8 +285,10 @@
 - 缓存（WSL，前台运行，需保持这个进程）：
   `wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-server /etc/redis/credit.conf"`
   说明：配置已含 `bind 127.0.0.1`、`protected-mode yes`、`requirepass`；`--daemonize yes` 在 WSL 里会随 WSL 退出而消失，不要用。
+- **一键启停（推荐）**：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-all.ps1`（幂等：端口已在听就跳过），覆盖 Redis 6379 / 壳后端 8011 + 9000–9003 / 中台 8021 / LangGraph 2024 / 问答 UI 3000 / H5 8080 / 管理端 1619；结尾打印健康表并逐个打 HTTP，失败退出码 1。停止用 `tools\stop-all.ps1`（按端口 + 进程名白名单，不误杀别人的 node）。选项：`-NoRedis`、`-NoCheck`。日志落 `tools\logs\`。
+  - 脚本必须存成 **UTF-8 with BOM**：PS5 按 GBK 读无 BOM 脚本，中文字符串会吃引号导致整份解析失败。
+  - 在**受限工具会话**里跑：`Start-Process` 拉起的 php-cgi 连不上本机 MySQL/Redis（`/health.php` 报 `database/redis: error`，见 `problem.md` P87）；会话内改用前台后台命令起 `tools\php84\php-cgi.exe -b 127.0.0.1:9000..9003 -c .\php.ini`，nginx 用 `tools\nginx\nginx.exe -p . -c conf\nginx.conf -g "daemon off;"`。**起完必须 `curl http://127.0.0.1:8011/health.php` 看到 `status: ok` 才算好。**
 - 后端：`tools\start-backend.bat`（nginx 监听 8011 + 4 个 php-cgi 监听 9000–9003）；停止用 `tools\stop-backend.bat`。已不再使用 `php think run` 内置服务器（单线程会让 H5 首屏接口排队）。
-  - 在工具会话里起后端：`tools\run-services-hidden.ps1` 用 `Start-Process` 拉起的 php-cgi 连不上本机 MySQL/Redis（`/health.php` 报 `database/redis: error`，见 `problem.md` P87）；改用前台后台命令起 `tools\php84\php-cgi.exe -b 127.0.0.1:9000..9003 -c .\php.ini`，nginx 用 `tools\nginx\nginx.exe -p . -c conf\nginx.conf -g "daemon off;"`。**起完必须 `curl http://127.0.0.1:8011/health.php` 看到 `status: ok` 才算好。**
   - nginx 配置：`tools\nginx\conf\nginx.conf`，root 指向 `crmeb-v8\backend\public`，upstream 轮询 9000–9003。
   - php.ini 已启用 opcache（`tools/php84/php.ini`）。
 - 管理端：`crmeb-v8\frontend\admin` 下执行 `npm run dev`（默认 1619，/adminapi 代理 8011）

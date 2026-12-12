@@ -5,11 +5,12 @@
 ## 第 12 轮 T2 合规、隐私弹窗与完整导出
 
 ### P87 从工具会话里用 Start-Process 拉起 php-cgi，健康检查整片 degraded
-- 现象：`tools\run-services-hidden.ps1` / `start-backend.ps1` 跑完提示“Backend started”，8011 也通了，但 `GET /health.php` 返回 `503 {"database":"error","redis":"error"}`；同样的 PHP 二进制、同样的 `php.ini`，另起一个 `php -S` 跑同一个 `health.php` 却返回 `ok`。
-- 原因：这两个脚本用 `Start-Process` 起 php-cgi（为了无窗口、脱离父进程）。在工具会话沙箱里拉起的子进程拿不到本机 3306/6379 的连接（CLI 里直接跑 `php.exe` 探活是通的）。不是配置错、也不是扩展缺失——`extension_dir = "ext"` 照常能解析（从项目根起 `php -S` 同样是 `ok`）。
-- 处理：本次改为**前台直接起 4 个 php-cgi**（`.\php-cgi.exe -b 127.0.0.1:900x -c .\php.ini`，工作目录 `tools\php84`）作为后台命令，8011 立刻恢复 `status: ok`；`Start-Process` 那两个脚本没改，用户手工双击启动时是正常的。
-- 预防：**“端口在听”不等于“服务好了”**——起完必须打一次 `/health.php` 看 `database` 与 `redis` 是否都 `ok`；在工具会话里起壳后端不要用 `Start-Process`，用前台后台命令（9000–9003 各一条）。
-- 版本节点：v0.3.13（运维动作，无代码改动）。
+- 现象：`tools\start-all.ps1` / `start-backend.ps1` 跑完提示“Backend started”，8011 通了、页面也出得来，但 `GET /health.php` 返回 `503 {"database":"error","redis":"error"}`。
+- 排查（先排除假设，再下结论）：① 怀疑扩展没加载——`php -S` 从项目根跑同一个 `health.php` 返回 `ok`，且探针显示 `pdo_mysql: yes / redis: yes / extension_dir: ext`，排除；② 怀疑工作目录——给 `Start-Process` 加 `-WorkingDirectory php84` 并显式 `-d extension_dir=<绝对路径>` 后**依旧 503**，排除；③ 关键对照实验：用 `Start-Process` 起 `php.exe` 跑同一个探针脚本，输出**完全为空**，而在同一 shell 里直接跑同样的命令是 `mysql: ok / redis: true`。差异只在“是否经过 `Start-Process`”这条路径上。
+- 原因：工具会话（受限会话）里由 `Start-Process` 拉起的子进程能监听、能处理请求，但连不上本机 3306/6379。桌面双击 `start-backend.bat` 或计划任务启动不受影响（那两条路径历史健康检查一直是 `ok`）。
+- 处理：会话内改为**前台直接起 4 个 php-cgi**（`.\php-cgi.exe -b 127.0.0.1:900x -c .\php.ini`，工作目录 `tools\php84`）作为后台命令，8011 立刻恢复 `status: ok`；脚本顺手把工作目录固定到 `php84` 并显式传 `extension_dir`，去掉对调用者 cwd 的隐式依赖（不是本次病灶，但更稳）。
+- 预防：**“端口在听”不等于“服务好了”**——起完必须打一次 `/health.php` 看 `database` 与 `redis` 是否都 `ok`；`start-all.ps1` 已把这条做进结尾自检，失败时打印本条编号和替代起法。会话内起壳后端一律用前台后台命令，不要用 `Start-Process`。
+- 版本节点：v0.3.13（运维动作 + 启停脚本，业务代码零改动）。
 
 ### P86 分批抽取时“说明/术语”页只有最后两页能进模型，中间的静默丢页
 - 现象：分批抽取会按板块分组（报告头 / 信贷明细 / 担保追偿 / 公共查询 / 声明），`术语与说明` 不在任何一组里；术语兜底只取 `pages[-2:]`。当说明页夹在中间（例如 8 页报告里第 5 页是“说明”），这一页从来没被送进模型，结果里也不会有术语条目——**没有任何提示，属于静默失败**。
