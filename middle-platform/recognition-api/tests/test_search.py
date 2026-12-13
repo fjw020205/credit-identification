@@ -214,6 +214,36 @@ def test_split_chunks_splits_long_page_with_overlap():
     assert all(len(block.text) <= 400 for block in blocks)
 
 
+def test_search_dedups_same_page_chunks_but_keeps_pages(tmp_path):
+    # 同页多子块命中时，父块文本相同，只保留最高分一条；但不同页要给足 top_k
+    lines = ["信贷交易信息明细"] + [
+        f"某银行 贷款 账户{i:03d} 余额 1000.00" for i in range(120)
+    ]
+    doc = pymupdf.open()
+    doc.new_page().insert_text((60, 60), "\n".join(lines), fontname="china-s")
+    doc.new_page().insert_text(
+        (60, 60),
+        "\n".join(
+            ["查询记录"]
+            + [f"2025-01-0{i % 9 + 1} 某银行 贷款审批 查询记录{i:03d}" for i in range(20)]
+        ),
+        fontname="china-s",
+    )
+    data = doc.tobytes()
+    doc.close()
+
+    with build_client(tmp_path, FakeLLM(valid_response()), FakeEmbedder()) as client:
+        job_id = run_job(client, data)
+        resp = search(client, job_id, "贷款 余额")
+
+    results = resp.json()["results"]
+    assert results
+    parents = [item["parent_text"] for item in results]
+    assert len(parents) == len(set(parents))
+    assert all(parents)
+    assert len({item["page"] for item in results}) > 1
+
+
 def test_remote_model_id_is_not_downloaded_at_request_time():
     # 报告数据不出网：模型没预先落盘时直接降级，不在请求里联网下载
     from app.embeddings import BGEM3Embedder, EmbeddingUnavailable

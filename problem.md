@@ -4,6 +4,21 @@
 
 ## 第 12 轮 T2 合规、隐私弹窗与完整导出
 
+### P89 `problem.md` 被命令输出覆盖成 1 行，652 条历史记录瞬间没了
+- 现象：排查启动问题时读 `problem.md`，只剩一行英文 `[!] Some services are NOT ready - check the table above and tools\logs\ (shell database/redis error = P87)`；`git diff --stat` 显示 `653 +---`、652 行删除。
+- 原因：不是脚本写的——`tools\*.ps1` / `*.bat` 里没有任何指向 `problem.md` 的重定向；是某次把命令输出用 `>` 写进了这个文件（`>` 会截断，`>>` 才是追加）。这类操作在 `git status` 里只表现为一个 `M`，不点开看不会发现内容已经没了。
+- 处理：`git checkout -- problem.md` 恢复（65402 字节）；工作区当时其余改动未受影响，恢复后 `git status` 只剩本轮 5 个有意的 modified。
+- 预防：① 保存命令输出一律用 `>>` 或用 `Out-File -Append`，不要用 `>`；② 收尾前固定看一眼 `problem.md` 的字节数/首行（本次是靠"读出来只有一行"发现的，纯属侥幸）；③ `problem.md`、`WORK.md`、`spec.md` 这类记录文件只允许 Edit 追加，不允许整体重定向写入。
+- 版本节点：v0.3.13 之后（工作区，未提交）。
+
+### P88 LangGraph 冷启动要 25 秒，脚本按 2 秒判定就报 DOWN
+- 现象：桌面/终端跑 `tools\start-all.ps1`，健康表里 `langgraph 2024` 显示 `DOWN 000`、日志 `tools\logs\langgraph.err.log` 是 **0 字节**；但同一台机器手工跑 `.\.venv\Scripts\langgraph.exe dev --port 2024` 能正常起来，`/ok` 返回 200。
+- 排查：① 先确认可执行文件与 CLI 本身没问题——`langgraph.exe --help` 正常；② 用 `Start-Process` 指到临时端口 2025，进程 `HasExited=False`（没崩），但 6 秒时端口仍未监听；③ 抓成功启动的日志，发现关键行 `Server started in 24.99s`，其中 `_graph_from_spec` 导入 `agent.py` 就用了 8 秒——**冷启动约 25 秒**；④ 脚本里 `Start-Svc` 启动后固定 `Start-Sleep -Seconds 2`，2 秒内不可能监听，于是被后续检查判成 DOWN，且此时进程还在初始化阶段，重定向日志尚未 flush，所以看到 0 字节。
+- 原因：用"固定短睡眠"代替"等就绪"，对启动耗时长的服务必然误报；日志为空并不是进程没起，而是输出还在缓冲里。
+- 处理：`Start-Svc` 增加 `-waitSeconds`，改成**轮询端口直到超时**；langgraph 单独给 60 秒。仍失败时打印该服务 err 日志尾部 8 行，并给出前台手工启动命令与"先查残留进程"的提示。实测改动后 2024 一次拉起、`/ok` 200。
+- 预防：**判服务就绪一律用"轮询端口/健康接口 + 超时"，不用固定 sleep**；对启动慢的服务（LangGraph 25 秒、Next 首次编译更久）超时给足；失败时必须把日志尾部打出来，否则 0 字节日志会把人带向"进程没启动"的错误方向。
+- 版本节点：v0.3.13 之后（工作区，未提交）。
+
 ### P87 从工具会话里用 Start-Process 拉起 php-cgi，健康检查整片 degraded
 - 现象：`tools\start-all.ps1` / `start-backend.ps1` 跑完提示“Backend started”，8011 通了、页面也出得来，但 `GET /health.php` 返回 `503 {"database":"error","redis":"error"}`。
 - 排查（先排除假设，再下结论）：① 怀疑扩展没加载——`php -S` 从项目根跑同一个 `health.php` 返回 `ok`，且探针显示 `pdo_mysql: yes / redis: yes / extension_dir: ext`，排除；② 怀疑工作目录——给 `Start-Process` 加 `-WorkingDirectory php84` 并显式 `-d extension_dir=<绝对路径>` 后**依旧 503**，排除；③ 关键对照实验：用 `Start-Process` 起 `php.exe` 跑同一个探针脚本，输出**完全为空**，而在同一 shell 里直接跑同样的命令是 `mysql: ok / redis: true`。差异只在“是否经过 `Start-Process`”这条路径上。

@@ -41,6 +41,8 @@ foreach ($port in ($targets.Keys | Sort-Object)) {
 # nginx 有 master/worker，master 停了 worker 会随退出；残留的按名字兜底
 Get-Process nginx -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Get-Process php-cgi -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# langgraph 是 python 宿主，父进程被杀后子进程可能残留，按名字兜底
+Get-Process langgraph -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 if ($IncludeRedis) {
     Write-Host '[warn ] Redis 在 WSL 里，未自动停止；需要时执行：wsl.exe -d Ubuntu-22.04 -u root -- bash -lc "redis-cli -a <密码> shutdown nosave"' -ForegroundColor Yellow

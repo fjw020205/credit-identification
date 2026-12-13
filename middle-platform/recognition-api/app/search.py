@@ -58,7 +58,7 @@ def search_job(
         index
         for index in sorted(combined, key=combined.get, reverse=True)
         if combined[index] > 0
-    ][:top_k]
+    ]
     results = [
         {
             "page": rows[index]["page"],
@@ -83,4 +83,13 @@ def search_job(
         }
         for index in order
     ]
+    # 同一页被多个子块命中时 parent_text 完全相同，只保留分数最高的一条；
+    # 先收敛再截断，避免 top_k 名额被同一页重复占满、有效页数变少
+    deduped: dict[str, dict] = {}
+    for item in results:
+        key = item["parent_text"] or item["text"]
+        existing = deduped.get(key)
+        if existing is None or item["score"] > existing["score"]:
+            deduped[key] = item
+    results = sorted(deduped.values(), key=lambda item: item["score"], reverse=True)[:top_k]
     return results, vector_used

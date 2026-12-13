@@ -33,7 +33,7 @@
 - 密钥只放 `.env`（已 gitignore），不进仓库、不进日志。
 - 识别服务（第 2 轮卡 1–7 已完成）：`middle-platform/recognition-api`，FastAPI，`http://127.0.0.1:8021`，独立 `.venv`。
   - 启动：`cd middle-platform\recognition-api; .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8021`
-  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（129 条通过）。
+  - 测试：`.\.venv\Scripts\python.exe -m pytest -q`（130 条通过）。
   - 任务进度（S67）：`processing` 按阶段回报 10（开始）/30（解析完）/50（OCR 完）/60（落页）/70（索引完）/90（抽取完）/100（成功）；`jobs.set_progress` 只对 `processing` 生效。
   - 接口：`GET /health`、`POST /v1/jobs`、`GET /v1/jobs/{job_id}`、`GET /v1/reports/{job_id}`（含 `usage`）、`GET /v1/reports/{job_id}/blocks`（原文块 + `ocr_lines` 逐行置信度）、`POST /v1/search`（BM25 + FAISS，含结构化单元）、`POST /v1/search/samples`（内部样本检索）。
   - 上传校验：`.pdf` + `%PDF-` 文件头、≤20MB、≤100 页；同用户同哈希返回同一 `job_id`；已有 queued/processing 任务时返回 `429 TASK_IN_PROGRESS`；他人任务统一 404。
@@ -100,6 +100,7 @@
 |---|---|---|---|---|
 | 20 | 备案 HTTPS 域名与合法域名 | P2 | 是 | appid 已写入 `wx268d24026b15198d`；request/uploadFile/downloadFile 三类合法域名与备案域名仍缺，真机只能走“开发调试”跳过校验 |
 | 21 | 小程序真机预览依赖手动扫码 | P3 | 否 | 任何小程序改动仍需人工扫码；第 12 轮已真机确认隐私授权由微信官方弹窗接管，code-level 部分全部验证完 |
+| 49 | `search_job` 对全部候选取回后统一打码 | P3 | 否 | P2 去重把 `[:top_k]` 移到收敛之后，`results` 推导式会对全部 `combined>0` 候选各调两次 `mask_text`；语义等价，但报告页数多时是白做开销。下次重构改为"先在候选索引上按父块键收敛，再只对 top_k 条构造结果"，打码次数从 N 降到 5 |
 
 已完成项按轮次保留在各轮状态里，不在欠债表重复。
 
@@ -130,6 +131,14 @@
 4. **S4 分块与清洗**：页眉页脚剔除（多页重复短行）、按空行/表格行/板块标题边界切块；嵌入模型是否从 `bge-small-zh-v1.5` 换 `bge-m3`（2GB+、CPU 慢 3–5 倍，需重建全部索引）由你定，默认不换。
 
 推荐顺序 S1 → S2 →（看数据）S3；S4 只先做“页眉页脚剔除”。
+
+## 第 13 轮状态（RAG 评测驱动的表述与检索修正）— 进行中，未提交
+- 背景：外部 RAGAS 评测（独立仓库 `RAGAS-Credit_Identification`）发现 `answer_relevancy` 偏低，且同页多个子块会把 `top_k` 名额吃满。
+- 已改（3 个文件，均未提交）：`agent_chat_system_prompt.md`（正文禁出现 `status/confidence/warnings` 等内部字段名；保留“字段有矛盾/缺失时说一句并给页码”；非明细 15 行、明细不受限并按六段分组；`search_report` 用“机构+时间+字段”复合 query）；`app/search.py`（先按整页原文收敛再取 `top_k`，键为空时退回片段）；`tests/test_search.py`（新增同页去重回归用例）。
+- 验证：中台 130 passed；去重前后实测覆盖页数 1→2、父块 1→5（S180/S181）。
+- 评测数据（S182）：23 题 × 2 遍，faithfulness 0.9066/0.9087、answer_relevancy 0.8242/0.7895、context_precision 0.6951/0.7156、context_recall 1.0/1.0、grounded 0.9412/0.9375；五项极差 <0.04，但 9 题单题波动 >0.1。
+- 结论口径：改动来源与分数有关，但**实测没有分数收益**（有表格旧版 ar 0.7568 vs 无表格新版 0.7493），不宣称“优化有效”；`results` 对全量候选打码的性能开销记欠债 #49。
+- 未提交原因：等评测侧完成 `#0` 三遍复跑与改前/改后对照，再决定提交与打 tag。
 
 ## 第 12 轮状态（T2 合规、隐私授权与完整导出）— 已关轮
 
@@ -288,7 +297,8 @@
 - **一键启停（推荐）**：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-all.ps1`（幂等：端口已在听就跳过），覆盖 Redis 6379 / 壳后端 8011 + 9000–9003 / 中台 8021 / LangGraph 2024 / 问答 UI 3000 / H5 8080 / 管理端 1619；结尾打印健康表并逐个打 HTTP，失败退出码 1。停止用 `tools\stop-all.ps1`（按端口 + 进程名白名单，不误杀别人的 node）。选项：`-NoRedis`、`-NoCheck`。日志落 `tools\logs\`。
   - 桌面也有双击入口：`桌面\start-all.bat` / `桌面\stop-all.bat`（只是转调上面两个 ps1 + `pause`；bat 内保持纯 ASCII，避免 cmd 编码问题；文件在仓库外，不进版本库）。
   - 脚本必须存成 **UTF-8 with BOM**：PS5 按 GBK 读无 BOM 脚本，中文字符串会吃引号导致整份解析失败。
-  - 在**受限工具会话**里跑：`Start-Process` 拉起的 php-cgi 连不上本机 MySQL/Redis（`/health.php` 报 `database/redis: error`，见 `problem.md` P87）；会话内改用前台后台命令起 `tools\php84\php-cgi.exe -b 127.0.0.1:9000..9003 -c .\php.ini`，nginx 用 `tools\nginx\nginx.exe -p . -c conf\nginx.conf -g "daemon off;"`。**起完必须 `curl http://127.0.0.1:8011/health.php` 看到 `status: ok` 才算好。**
+  - 在**受限工具会话**里跑：`Start-Process` 拉起的 php-cgi 连不上本机 MySQL/Redis（`/health.php` 报 `database/redis: error`，见 `problem.md` P87）；会话内改用前台后台命令起 `tools\php84\php-cgi.exe -b 127.0.0.1:9000..9003 -c .\php.ini`，nginx 用 `tools\nginx\nginx.exe -p . -c conf\nginx.conf -g "daemon off;"`。**起完必须 `curl http://127.0.0.1:8011/health.php` 看到 `status: ok` 才算好。** 补充（P87 复测）：即使关掉沙箱权限、由 `Start-Process` 起，php-cgi 仍 503；同一 shell 直接跑 `php.exe public\health.php` 是 `ok`，所以差异在"是否经过 `Start-Process`"这条派生路径上，不是扩展或配置问题。
+  - **LangGraph 冷启动约 25 秒**（实测日志 `Server started in 24.99s`，`agent.py` 导入占 8 秒）：判断 2024 是否就绪只能轮询端口/`/ok`，不能按 2 秒或固定 sleep 判定，否则会误报 DOWN 且日志为 0 字节（`problem.md` P88）。`start-all.ps1` 已改为轮询，langgraph 给 60 秒。
 - 后端：`tools\start-backend.bat`（nginx 监听 8011 + 4 个 php-cgi 监听 9000–9003）；停止用 `tools\stop-backend.bat`。已不再使用 `php think run` 内置服务器（单线程会让 H5 首屏接口排队）。
   - nginx 配置：`tools\nginx\conf\nginx.conf`，root 指向 `crmeb-v8\backend\public`，upstream 轮询 9000–9003。
   - php.ini 已启用 opcache（`tools/php84/php.ini`）。

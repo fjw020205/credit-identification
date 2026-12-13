@@ -30,17 +30,32 @@ function Test-Port([int]$port) {
     return (Test-NetConnection -ComputerName 127.0.0.1 -Port $port -WarningAction SilentlyContinue).TcpTestSucceeded
 }
 
-function Start-Svc([string]$name, [int[]]$ports, [string]$file, [string[]]$arguments, [string]$cwd) {
+function Start-Svc([string]$name, [int[]]$ports, [string]$file, [string[]]$arguments, [string]$cwd, [int]$waitSeconds = 3) {
     $alive = @($ports | Where-Object { Test-Port $_ })
     if ($alive.Count -eq $ports.Count) {
         Write-Host ("[skip ] {0} :{1}" -f $name, ($ports -join ',')) -ForegroundColor DarkGray
-        return
+        return $true
     }
     Start-Process -FilePath $file -ArgumentList $arguments -WorkingDirectory $cwd -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $logs "$name.out.log") `
         -RedirectStandardError (Join-Path $logs "$name.err.log")
     Write-Host ("[start] {0} :{1}" -f $name, ($ports -join ',')) -ForegroundColor Green
-    Start-Sleep -Seconds 2
+    # 轮询端口，不用固定 sleep：langgraph 冷启动实测约 25 秒，2 秒判定必然误报 DOWN
+    $deadline = (Get-Date).AddSeconds($waitSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $up = @($ports | Where-Object { Test-Port $_ })
+        if ($up.Count -eq $ports.Count) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    $up = @($ports | Where-Object { Test-Port $_ })
+    if ($up.Count -eq $ports.Count) { return $true }
+    Write-Host ("[fail ] {0} 未监听 :{1}" -f $name, ($ports -join ',')) -ForegroundColor Red
+    $errFile = Join-Path $logs "$name.err.log"
+    if ((Test-Path $errFile) -and (Get-Item $errFile).Length -gt 0) {
+        Write-Host ("        (日志 {0} 尾部)" -f (Split-Path $errFile -Leaf)) -ForegroundColor DarkYellow
+        Get-Content $errFile -Tail 8 | ForEach-Object { Write-Host ("        " + $_) -ForegroundColor DarkGray }
+    }
+    return $false
 }
 
 # 1) Redis（WSL 里的 redis-server，密码从 backend/.env 读）
@@ -64,9 +79,12 @@ if (-not (Test-Port 8011)) {
 Start-Svc 'recognition-api' @(8021) (Join-Path $api '.venv\Scripts\python.exe') `
     @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8021') $api
 
-# 4) 问答后端（LangGraph dev）
-Start-Svc 'langgraph' @(2024) (Join-Path $agent '.venv\Scripts\langgraph.exe') `
-    @('dev', '--port', '2024') $agent
+# 4) 问答后端（LangGraph dev）：冷启动约 25 秒，必须轮询端口
+if (-not (Start-Svc 'langgraph' @(2024) (Join-Path $agent '.venv\Scripts\langgraph.exe') `
+    @('dev', '--port', '2024') $agent -waitSeconds 60)) {
+    Write-Host '[hint ] 手工前台启动：cd middle-platform\deepagent-backend; .\.venv\Scripts\langgraph.exe dev --port 2024' -ForegroundColor Yellow
+    Write-Host '[hint ] 若提示端口/锁冲突，先确认没有残留进程：Get-Process langgraph' -ForegroundColor Yellow
+}
 
 # 5) Deep Agents UI（Next.js）
 Start-Svc 'deep-agents-ui' @(3000) 'npm.cmd' @('run', 'dev') $ui
@@ -99,6 +117,8 @@ while ($true) {
 }
 
 $failed = @()
+$health = curl.exe -s --max-time 5 http://127.0.0.1:8011/health.php
+$healthOk = [bool]($health -and ($health -match '"status"\s*:\s*"ok"'))
 Write-Host ''
 Write-Host '服务                端口   状态' -ForegroundColor Cyan
 Write-Host '----------------------------------------'
@@ -108,19 +128,20 @@ foreach ($c in $checks) {
     if ($c.Url) { $code = curl.exe -s -o NUL -w '%{http_code}' --max-time 5 $c.Url }
     $state = 'OK'
     if (-not $ok) { $state = 'DOWN'; $failed += $c.Name }
+    elseif ($c.Port -eq 8011 -and -not $healthOk) { $state = 'DEGRADED' }
     elseif ($c.Url -and $code -eq '000') { $state = 'NO-HTTP'; $failed += $c.Name }
     $color = 'Green'
     if ($state -ne 'OK') { $color = 'Red' }
     Write-Host ("{0,-26}{1,-8}{2} {3}" -f $c.Name, $c.Port, $state, $code) -ForegroundColor $color
 }
 
-$health = curl.exe -s --max-time 5 http://127.0.0.1:8011/health.php
-if ($health -and $health -notmatch '"status"\s*:\s*"ok"') {
+if ($health -and -not $healthOk) {
     Write-Host ''
     Write-Host '壳后端健康检查不是 ok：' -ForegroundColor Yellow
     Write-Host $health
-    Write-Host '若 database/redis 都是 error，见 problem.md P87（受限会话里 Start-Process 起的 php-cgi 连不上本机 DB），' -ForegroundColor Yellow
-    Write-Host '改用手工方式：tools\php84\php-cgi.exe -b 127.0.0.1:9000..9003 -c .\php.ini + nginx -p . -c conf\nginx.conf。' -ForegroundColor Yellow
+    Write-Host '见 problem.md P87：在编辑器/受限终端里由 Start-Process 拉起的 php-cgi 能接请求，但连不上本机 MySQL/Redis。' -ForegroundColor Yellow
+    Write-Host '处理：关掉本窗口，到桌面双击 start-all.bat（同一脚本，由资源管理器启动，不受该限制）。' -ForegroundColor Yellow
+    Write-Host '或手工起：tools\php84\php-cgi.exe -b 127.0.0.1:9000（9001-9003 同理）-c tools\php84\php.ini' -ForegroundColor Yellow
     $failed += 'shell-backend-health'
 }
 
